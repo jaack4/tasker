@@ -7,7 +7,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/jaack/tasker/internal/model"
+	"github.com/jaack4/tasker/internal/model"
 )
 
 func (m *Model) historyWorkspaceLabel() string {

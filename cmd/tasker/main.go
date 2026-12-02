@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/jaack/tasker/internal/cli"
+	"github.com/jaack4/tasker/internal/cli"
 )
 
 func main() {

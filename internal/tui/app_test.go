@@ -8,8 +8,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/jaack/tasker/internal/model"
-	"github.com/jaack/tasker/internal/store"
+	"github.com/jaack4/tasker/internal/model"
+	"github.com/jaack4/tasker/internal/store"
 )
 
 func keyMsg(s string) tea.KeyMsg {

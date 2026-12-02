@@ -2,14 +2,15 @@ package cli
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
 
-	"github.com/jaack/tasker/internal/model"
-	"github.com/jaack/tasker/internal/store"
+	"github.com/jaack4/tasker/internal/model"
+	"github.com/jaack4/tasker/internal/store"
 )
 
 func newHistoryCmd(openStore func() (*store.Store, error)) *cobra.Command {
@@ -146,15 +147,26 @@ func printDayHistory(cmd *cobra.Command, d time.Time, hist *model.DayHistory, co
 }
 
 func parseCLIDate(arg string, today time.Time) (time.Time, error) {
-	switch strings.ToLower(strings.TrimSpace(arg)) {
+	trimmed := strings.ToLower(strings.TrimSpace(arg))
+	switch trimmed {
 	case "today", "now":
 		return today, nil
 	case "yesterday", "y":
 		return today.AddDate(0, 0, -1), nil
 	}
-	parsed, err := time.ParseInLocation("2006-01-02", arg, time.Local)
+	if strings.HasSuffix(trimmed, "d") {
+		if n, err := strconv.Atoi(strings.TrimSuffix(trimmed, "d")); err == nil && n >= 0 {
+			return today.AddDate(0, 0, -n), nil
+		}
+	}
+	if strings.HasPrefix(trimmed, "-") || strings.HasPrefix(trimmed, "+") {
+		if offset, err := strconv.Atoi(trimmed); err == nil {
+			return today.AddDate(0, 0, offset), nil
+		}
+	}
+	parsed, err := time.ParseInLocation("2006-01-02", trimmed, time.Local)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("invalid date %q (expected today, yesterday, or YYYY-MM-DD)", arg)
+		return time.Time{}, fmt.Errorf("invalid date %q (expected today, yesterday, 3d, or YYYY-MM-DD)", arg)
 	}
 	return parsed, nil
 }

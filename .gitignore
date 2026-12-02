@@ -1,16 +1,5 @@
-# Binaries
-/tasker
 /bin/
-*.exe
-*.out
-*.test
-
-# Local databases
+/tasker
 *.db
 *.db-shm
 *.db-wal
-
-# OS / Editor
-.DS_Store
-.idea/
-.vscode/

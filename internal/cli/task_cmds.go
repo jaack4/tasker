@@ -8,8 +8,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
 
-	"github.com/jaack/tasker/internal/model"
-	"github.com/jaack/tasker/internal/store"
+	"github.com/jaack4/tasker/internal/model"
+	"github.com/jaack4/tasker/internal/store"
 )
 
 var (
@@ -71,6 +71,7 @@ func newAddCmd(openStore func() (*store.Store, error)) *cobra.Command {
 	var statusStr string
 	var notes string
 	var createWs bool
+	var startNow bool
 
 	cmd := &cobra.Command{
 		Use:     "add <title>",
@@ -90,7 +91,9 @@ func newAddCmd(openStore func() (*store.Store, error)) *cobra.Command {
 				return err
 			}
 			st := model.StatusTodo
-			if statusStr != "" {
+			if startNow {
+				st = model.StatusInProgress
+			} else if statusStr != "" {
 				st, err = model.ParseStatus(statusStr)
 				if err != nil {
 					return err
@@ -133,6 +136,7 @@ func newAddCmd(openStore func() (*store.Store, error)) *cobra.Command {
 	cmd.Flags().StringVarP(&statusStr, "status", "s", "todo", "Initial status: todo|in_progress|blocked|done|cancelled")
 	cmd.Flags().StringVarP(&notes, "notes", "n", "", "Optional notes for the task")
 	cmd.Flags().BoolVar(&createWs, "create-ws", false, "Create workspace automatically if it does not exist")
+	cmd.Flags().BoolVar(&startNow, "start", false, "Start the task immediately (sets status to In Progress)")
 	return cmd
 }
 

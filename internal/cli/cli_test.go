@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jaack/tasker/internal/model"
+	"github.com/jaack4/tasker/internal/model"
 )
 
 func runCLI(t *testing.T, dbPath string, args ...string) string {

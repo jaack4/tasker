@@ -3,6 +3,7 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,8 +12,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/jaack/tasker/internal/model"
-	"github.com/jaack/tasker/internal/store"
+	"github.com/jaack4/tasker/internal/model"
+	"github.com/jaack4/tasker/internal/store"
 )
 
 // ViewMode switches between the main Tasks/Workspaces view and the History day-by-day view.
@@ -1165,7 +1166,8 @@ func (m *Model) executeCommand(raw string) (tea.Model, tea.Cmd) {
 }
 
 func parseDateArg(arg string, today time.Time) (time.Time, error) {
-	switch strings.ToLower(strings.TrimSpace(arg)) {
+	trimmed := strings.ToLower(strings.TrimSpace(arg))
+	switch trimmed {
 	case "today", "now":
 		return today, nil
 	case "yesterday", "y":
@@ -1173,9 +1175,19 @@ func parseDateArg(arg string, today time.Time) (time.Time, error) {
 	case "tomorrow":
 		return today.AddDate(0, 0, 1), nil
 	}
-	parsed, err := time.ParseInLocation("2006-01-02", arg, time.Local)
+	if strings.HasSuffix(trimmed, "d") {
+		if n, err := strconv.Atoi(strings.TrimSuffix(trimmed, "d")); err == nil && n >= 0 {
+			return today.AddDate(0, 0, -n), nil
+		}
+	}
+	if strings.HasPrefix(trimmed, "-") || strings.HasPrefix(trimmed, "+") {
+		if offset, err := strconv.Atoi(trimmed); err == nil {
+			return today.AddDate(0, 0, offset), nil
+		}
+	}
+	parsed, err := time.ParseInLocation("2006-01-02", trimmed, time.Local)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("invalid date %q (expected YYYY-MM-DD, today, or yesterday)", arg)
+		return time.Time{}, fmt.Errorf("invalid date %q (expected YYYY-MM-DD, today, yesterday, 3d, or -N)", arg)
 	}
 	return parsed, nil
 }

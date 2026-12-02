@@ -6,7 +6,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
 
-	"github.com/jaack/tasker/internal/store"
+	"github.com/jaack4/tasker/internal/store"
 )
 
 func newWsCmd(openStore func() (*store.Store, error)) *cobra.Command {

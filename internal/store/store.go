@@ -12,7 +12,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/jaack/tasker/internal/model"
+	"github.com/jaack4/tasker/internal/model"
 )
 
 const (

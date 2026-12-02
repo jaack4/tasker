@@ -7,7 +7,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/jaack/tasker/internal/model"
+	"github.com/jaack4/tasker/internal/model"
 )
 
 // Adaptive color palette that looks crisp on both dark and light terminals.

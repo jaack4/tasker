@@ -11,8 +11,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/jaack/tasker/internal/store"
-	"github.com/jaack/tasker/internal/tui"
+	"github.com/jaack4/tasker/internal/store"
+	"github.com/jaack4/tasker/internal/tui"
 )
 
 // DefaultDBPath returns the standard user data location for tasker's SQLite database.
@@ -26,9 +26,9 @@ func DefaultDBPath() (string, error) {
 		if herr != nil {
 			return "", fmt.Errorf("resolve user home dir: %w", herr)
 		}
-		return filepath.Join(home, ".tasker", "tasker-go.db"), nil
+		return filepath.Join(home, ".tasker", "tasker.db"), nil
 	}
-	return filepath.Join(cfgDir, "tasker", "tasker-go.db"), nil
+	return filepath.Join(cfgDir, "tasker", "tasker.db"), nil
 }
 
 // NewRootCmd builds the root Cobra command tree.

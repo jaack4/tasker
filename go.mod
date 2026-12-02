@@ -1,4 +1,4 @@
-module github.com/jaack/tasker
+module github.com/jaack4/tasker
 
 go 1.27.4
 
