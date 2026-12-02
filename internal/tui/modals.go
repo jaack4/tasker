@@ -339,12 +339,15 @@ func (m *Model) renderHelpModal() string {
 		section("Timer", [][2]string{
 			{"t", "Stopwatch / pause-resume"},
 			{"p", "Pomodoro / pause-resume"},
+			{"ts / tx", "Stop / discard timer"},
+			{"gt", "Jump to timed task"},
 		}),
 	}, "\n"))
 
 	rightCol := lipgloss.NewStyle().Width(colW).Render(strings.Join([]string{
 		section("Workspaces", [][2]string{
 			{"W", "New workspace"},
+			{"[ / ]", "Prev / next workspace"},
 			{"a / r", "Add / rename (sidebar)"},
 			{"dd", "Delete (sidebar)"},
 			{"B", "Hide / show sidebar"},
@@ -359,7 +362,7 @@ func (m *Model) renderHelpModal() string {
 		}),
 		section("Search & Commands", [][2]string{
 			{"/  :", "Search / command bar"},
-			{"T  L", "Theme / ws tag left-right"},
+			{"T", "Theme picker"},
 			{"P", "Pro mode (hide key hints)"},
 			{"q  ?", "Quit / close help"},
 		}),

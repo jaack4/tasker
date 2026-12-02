@@ -23,6 +23,79 @@ type timerTickMsg struct {
 	gen int
 }
 
+// chordTimeout is how long a lone "t" waits for a second key (ts / tx) before
+// it toggles the timer.
+const chordTimeout = 400 * time.Millisecond
+
+type chordTimeoutMsg struct {
+	gen int
+}
+
+func (m *Model) scheduleChordTimeout() tea.Cmd {
+	m.chordGen++
+	gen := m.chordGen
+	return tea.Tick(chordTimeout, func(time.Time) tea.Msg { return chordTimeoutMsg{gen: gen} })
+}
+
+// handleChordTimeout fires a pending lone "t" once no second key arrived in time.
+func (m *Model) handleChordTimeout(msg chordTimeoutMsg) (tea.Model, tea.Cmd) {
+	if msg.gen != m.chordGen || m.pendingKey != "t" {
+		return m, nil
+	}
+	m.pendingKey = ""
+	return m.actionTimerToggle()
+}
+
+// resolveTimerChord handles the key after a pending "t": ts stops the timer,
+// tx discards it, Esc cancels, and anything else toggles the timer before
+// being handled as a normal key.
+func (m *Model) resolveTimerChord(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "s":
+		return m.actionTimerStop()
+	case "x":
+		return m.actionTimerDiscard()
+	case "esc":
+		return m, nil
+	}
+	_, toggleCmd := m.actionTimerToggle()
+	_, keyCmd := m.updateNormal(msg)
+	return m, tea.Batch(toggleCmd, keyCmd)
+}
+
+// actionJumpToTimedTask (gt) selects the task the timer is running on, switching
+// to the Tasks view and to its workspace (and clearing search) if it is hidden.
+func (m *Model) actionJumpToTimedTask() (tea.Model, tea.Cmd) {
+	if m.timer == nil {
+		return m, m.setToast("info", "No timer running (t: stopwatch, p: pomodoro)")
+	}
+	id := m.timer.TaskID
+	m.view = ViewTasks
+	m.focus = FocusTasks
+	m.reloadTasks(id)
+	if sel := m.selectedTask(); sel != nil && sel.ID == id {
+		return m, nil
+	}
+	task, err := m.store.GetTask(id)
+	if err != nil {
+		return m, m.setToast("error", err.Error())
+	}
+	m.searchQuery = ""
+	if cur := m.currentWorkspaceID(); cur != 0 && cur != task.WorkspaceID {
+		for i, w := range m.workspaces {
+			if w.ID == task.WorkspaceID {
+				m.wsIndex = i + 1
+				break
+			}
+		}
+	}
+	if !task.Status.IsActive() {
+		m.showCompleted = true
+	}
+	m.reloadTasks(id)
+	return m, nil
+}
+
 // scheduleTimerTick starts a fresh tick chain; ticks from older chains are ignored,
 // so there is only ever one chain running.
 func (m *Model) scheduleTimerTick() tea.Cmd {

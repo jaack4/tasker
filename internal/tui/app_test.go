@@ -27,6 +27,15 @@ func keyMsg(s string) tea.KeyMsg {
 	}
 }
 
+// pressKey sends a key and, if it left a lone "t" chord pending, fires the
+// chord timeout so the timer toggle happens as it would after the delay.
+func pressKey(m *Model, k string) {
+	m.Update(keyMsg(k))
+	if m.pendingKey == "t" {
+		m.Update(chordTimeoutMsg{gen: m.chordGen})
+	}
+}
+
 func typeString(m *Model, text string) {
 	for _, r := range text {
 		m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
@@ -324,10 +333,12 @@ func TestWorkspaceBadgeLeftRightOption(t *testing.T) {
 		t.Fatalf("expected title before [Work] by default, got: %q", rightOut)
 	}
 
-	// Press 'L' to move workspace badge to the left and persist setting
-	m.Update(keyMsg("L"))
+	// :ws-pos left moves the workspace badge to the left and persists the setting
+	m.Update(keyMsg(":"))
+	typeString(m, "ws-pos left")
+	m.Update(keyMsg("enter"))
 	if !m.workspaceBadgeLeft {
-		t.Fatalf("expected workspaceBadgeLeft=true after L")
+		t.Fatalf("expected workspaceBadgeLeft=true after :ws-pos left")
 	}
 	saved, err := s.GetSetting("workspace_badge_pos")
 	if err != nil || saved != "left" {
@@ -551,7 +562,7 @@ func TestTUITimerAndPomodoro(t *testing.T) {
 	}
 
 	// t starts a stopwatch; the task becomes In Progress and the header shows the clock.
-	m.Update(keyMsg("t"))
+	pressKey(m, "t")
 	if m.timer == nil || m.timer.Mode != model.TimerStopwatch || !m.timer.Running {
 		t.Fatalf("expected running stopwatch, got %+v", m.timer)
 	}
@@ -569,7 +580,7 @@ func TestTUITimerAndPomodoro(t *testing.T) {
 	rowClock := func() string { return m.timer.Clock(m.nowFn()) }
 	tracked := func() string { return model.FormatClock(m.trackedWithLive(&m.tasks[0])) }
 	for _, key := range []string{"t", "p"} {
-		m.Update(keyMsg(key))
+		pressKey(m, key)
 		if m.timer == nil || m.timer.Running {
 			t.Fatalf("%s: expected paused timer, got %+v", key, m.timer)
 		}
@@ -578,7 +589,7 @@ func TestTUITimerAndPomodoro(t *testing.T) {
 		if rowClock() != "12:34" || tracked() != "12:34" {
 			t.Fatalf("%s: paused clock %s / tracked %s, want 12:34", key, rowClock(), tracked())
 		}
-		m.Update(keyMsg(key))
+		pressKey(m, key)
 		if m.timer == nil || !m.timer.Running {
 			t.Fatalf("%s: expected resumed timer", key)
 		}
@@ -604,7 +615,7 @@ func TestTUITimerAndPomodoro(t *testing.T) {
 	}
 
 	// Restarting continues from the task's total instead of 00:00.
-	m.Update(keyMsg("t"))
+	pressKey(m, "t")
 	if got := m.timer.Clock(m.nowFn()); got != "13:34" {
 		t.Fatalf("restarted stopwatch clock = %s, want 13:34", got)
 	}
@@ -670,5 +681,113 @@ func runImmediateCmds(cmd tea.Cmd) {
 			}
 		}
 	case <-time.After(20 * time.Millisecond):
+	}
+}
+
+func TestTUITimerChordsAndWorkspaceCycling(t *testing.T) {
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+
+	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.Local)
+	clock := func() time.Time { return now }
+	s.SetClock(clock)
+	work, err := s.CreateWorkspace("Work", "")
+	if err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+	inboxTask, _ := s.CreateTask(0, "Inbox task", "", model.PriorityMedium, model.StatusTodo)
+	workTask, _ := s.CreateTask(work.ID, "Work task", "", model.PriorityMedium, model.StatusTodo)
+
+	m := NewModel(s)
+	m.nowFn = clock
+	m.notifyFn = func(string, string) {}
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 34})
+
+	// ] / [ cycle workspaces (All -> Inbox -> Work -> All) and wrap.
+	if m.wsIndex != 0 {
+		t.Fatalf("expected All selected at start, got %d", m.wsIndex)
+	}
+	m.Update(keyMsg("]"))
+	m.Update(keyMsg("]"))
+	if m.currentWorkspaceName() != "Work" || len(m.tasks) != 1 || m.tasks[0].ID != workTask.ID {
+		t.Fatalf("expected Work workspace with its task, got %q %+v", m.currentWorkspaceName(), m.tasks)
+	}
+	m.Update(keyMsg("]"))
+	if m.wsIndex != 0 {
+		t.Fatalf("expected ] to wrap to All, got %d", m.wsIndex)
+	}
+	m.Update(keyMsg("["))
+	if m.currentWorkspaceName() != "Work" {
+		t.Fatalf("expected [ to wrap back to Work, got %q", m.currentWorkspaceName())
+	}
+
+	// A lone t waits for a possible second key, then starts the stopwatch.
+	m.Update(keyMsg("t"))
+	if m.timer != nil || m.pendingKey != "t" {
+		t.Fatalf("expected t to be pending, got timer=%+v pending=%q", m.timer, m.pendingKey)
+	}
+	m.Update(chordTimeoutMsg{gen: m.chordGen - 1}) // stale timeouts are ignored
+	if m.timer != nil {
+		t.Fatalf("stale chord timeout fired the timer")
+	}
+	m.Update(chordTimeoutMsg{gen: m.chordGen})
+	if m.timer == nil || m.timer.TaskID != workTask.ID || !m.timer.Running {
+		t.Fatalf("expected stopwatch on Work task, got %+v", m.timer)
+	}
+
+	// gt jumps back to the timed task from another workspace.
+	m.Update(keyMsg("["))
+	if m.currentWorkspaceName() != "Inbox" {
+		t.Fatalf("expected Inbox, got %q", m.currentWorkspaceName())
+	}
+	m.Update(keyMsg("g"))
+	m.Update(keyMsg("t"))
+	if m.currentWorkspaceName() != "Work" || m.selectedTask() == nil || m.selectedTask().ID != workTask.ID {
+		t.Fatalf("expected gt to select the timed Work task, got ws=%q sel=%+v", m.currentWorkspaceName(), m.selectedTask())
+	}
+
+	// ts stops and logs the time.
+	now = now.Add(10 * time.Minute)
+	m.Update(keyMsg("t"))
+	m.Update(keyMsg("s"))
+	if m.timer != nil || m.pendingKey != "" {
+		t.Fatalf("expected ts to stop the timer, got %+v", m.timer)
+	}
+	if got := m.tasks[0].Tracked(); got != 10*time.Minute {
+		t.Fatalf("tracked after ts = %v, want 10m", got)
+	}
+
+	// tx discards the session: tracked time is unchanged.
+	pressKey(m, "t")
+	now = now.Add(5 * time.Minute)
+	m.Update(keyMsg("t"))
+	m.Update(keyMsg("x"))
+	if m.timer != nil {
+		t.Fatalf("expected tx to discard the timer, got %+v", m.timer)
+	}
+	if got := m.tasks[0].Tracked(); got != 10*time.Minute {
+		t.Fatalf("tracked after tx = %v, want 10m", got)
+	}
+	if m.tasks[0].Status != model.StatusInProgress {
+		t.Fatalf("tx must not toggle Done, got %s", m.tasks[0].Status)
+	}
+
+	// t followed by another key toggles the timer, then handles that key.
+	m.Update(keyMsg("]")) // All
+	m.Update(keyMsg("t"))
+	m.Update(keyMsg("j"))
+	if m.timer == nil || m.timer.TaskID != m.tasks[0].ID || m.taskIndex != 1 {
+		t.Fatalf("expected timer on first task and selection moved down, got timer=%+v idx=%d", m.timer, m.taskIndex)
+	}
+	_ = inboxTask
+
+	// L no longer toggles the workspace badge position.
+	before := m.workspaceBadgeLeft
+	m.Update(keyMsg("L"))
+	if m.workspaceBadgeLeft != before {
+		t.Fatalf("expected L to be unbound")
 	}
 }

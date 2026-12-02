@@ -97,8 +97,10 @@ type Model struct {
 	notifyEnabled bool
 	notifyFn      func(title, body string)
 
-	// Vim chord state ("g" for gg, "d" for dd)
+	// Vim chord state ("g" for gg/gt, "d" for dd, "t" for ts/tx). A lone "t"
+	// fires its timer toggle when chordGen's timeout arrives.
 	pendingKey string
+	chordGen   int
 
 	// Input / modal state
 	mode         InputMode
@@ -459,6 +461,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case timerTickMsg:
 		return m.handleTimerTick(msg)
 
+	case chordTimeoutMsg:
+		return m.handleChordTimeout(msg)
+
 	case tea.KeyMsg:
 		if msg.String() == "ctrl+c" {
 			return m, tea.Quit
@@ -494,13 +499,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *Model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	k := msg.String()
 
-	// Handle second key of vim two-key chords (gg, dd).
+	// Handle second key of vim two-key chords (gg, gt, dd, ts, tx).
 	if m.pendingKey != "" {
 		prev := m.pendingKey
 		m.pendingKey = ""
+		if prev == "t" {
+			return m.resolveTimerChord(msg)
+		}
 		if prev == "g" && k == "g" {
 			m.moveTop()
 			return m, nil
+		}
+		if prev == "g" && k == "t" {
+			return m.actionJumpToTimedTask()
 		}
 		if prev == "d" && k == "d" {
 			return m.openDeleteConfirm()
@@ -546,8 +557,6 @@ func (m *Model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "T":
 		m.openThemePicker()
 		return m, nil
-	case "L":
-		return m.setWorkspaceBadgeLeft(!m.workspaceBadgeLeft)
 	case "B":
 		return m.setSidebarCollapsed(!m.sidebarCollapsed)
 	case "P":
@@ -607,6 +616,12 @@ func (m *Model) updateTasksNormal(k string) (tea.Model, tea.Cmd) {
 	case "ctrl+u":
 		m.moveUp(m.taskViewportHeight() / 2)
 		return m, nil
+	case "[":
+		m.cycleWorkspace(-1)
+		return m, nil
+	case "]":
+		m.cycleWorkspace(1)
+		return m, nil
 	case "c":
 		m.showCompleted = !m.showCompleted
 		m.reloadTasks(0)
@@ -654,7 +669,9 @@ func (m *Model) updateTasksNormal(k string) (tea.Model, tea.Cmd) {
 	case "b":
 		return m.actionToggleBlockedSelected()
 	case "t":
-		return m.actionTimerToggle()
+		// Wait briefly for ts (stop) / tx (discard); a lone t toggles the timer.
+		m.pendingKey = "t"
+		return m, m.scheduleChordTimeout()
 	case "p":
 		return m.actionPomodoro()
 	case "S":
@@ -875,6 +892,16 @@ func (m *Model) moveUp(delta int) {
 	m.taskIndex = max(0, m.taskIndex-delta)
 	m.ensureTaskScroll()
 	m.reloadSelectedTaskEvents()
+}
+
+// cycleWorkspace selects the previous (-1) or next (+1) workspace, wrapping
+// around and including the virtual "All" entry at index 0.
+func (m *Model) cycleWorkspace(delta int) {
+	n := len(m.workspaces) + 1
+	m.wsIndex = ((m.wsIndex+delta)%n + n) % n
+	m.taskIndex = 0
+	m.taskScroll = 0
+	m.reloadTasks(0)
 }
 
 func (m *Model) moveTop() {

@@ -115,14 +115,14 @@ tasker ws rm Labs                # Safely moves tasks back to Inbox
 | `gg` / `G` | Jump to top / bottom |
 | `Ctrl+d` / `Ctrl+u` | Scroll half-page down / up |
 | `h` / `l` or `Tab` | Switch focus between Workspaces sidebar and Tasks list |
+| `[` / `]` | Previous / next workspace (wraps around, includes `All`) |
 | `H` | Toggle **Tasks** ↔ **History (Day-by-Day)** view |
 | `i` | Toggle right-hand Details & Timeline pane |
 | `/` | Live search across titles, notes, and workspaces (`Esc` to clear) |
-| `:` | Open command bar (`:add`, `:ws`, `:pomo [50/10]`, `:timer stop\|pause\|resume\|skip\|discard`, `:notify on\|off`, `:date YYYY-MM-DD\|3d`, `:theme`, `:today`, `:history`, `:q`) |
+| `:` | Open command bar (`:add`, `:ws`, `:pomo [50/10]`, `:timer stop\|pause\|resume\|skip\|discard`, `:notify on\|off`, `:ws-pos left\|right`, `:date YYYY-MM-DD\|3d`, `:theme`, `:today`, `:history`, `:q`) |
 | `T` | Open interactive theme picker with live preview |
 | `B` | Hide / show the Workspaces sidebar (remembered; `h` / `Tab` still peeks it open). Also `:sidebar [show\|hide]` |
 | `P` | Toggle **pro mode**: hides every on-screen key hint for a minimal UI (remembered; `?` still shows the cheat sheet). Also `:pro [on\|off]` |
-| `L` | Toggle `[Workspace]` badge between left and right side (in `All` / History views) |
 | `?` | Toggle keyboard cheat sheet |
 | `q` | Quit |
 
@@ -135,10 +135,11 @@ tasker ws rm Labs                # Safely moves tasks back to Inbox
 | `s` | Start task (`In Progress`) or pause back to `Todo` |
 | `x` / `Space` | Toggle `Done` |
 | `b` | Toggle `Blocked` |
-| `t` | Start a stopwatch timer on the task (or pause / resume it if it's the one being timed) |
+| `t` | Start a stopwatch timer on the task (or pause / resume it if it's the one being timed). Fires after a short pause so it can tell a lone `t` from `ts` / `tx` |
 | `p` | Start a pomodoro on the task (or pause / resume its timer) |
-| `:timer stop` | Stop the timer and log its time (finishing the task or timing another one also stops it) |
-| `:timer discard` | Stop the timer and throw away the time it tracked this session (earlier sessions are kept) |
+| `ts` / `:timer stop` | Stop the timer and log its time (finishing the task or timing another one also stops it) |
+| `tx` / `:timer discard` | Stop the timer and throw away the time it tracked this session (earlier sessions are kept) |
+| `gt` | Jump to the task the timer is running on (switches workspace if needed) |
 | `S` | Open status picker (`t` Todo, `s` In Progress, `b` Blocked, `d` Done, `c` Cancelled) |
 | `1` / `2` / `3` / `4` | Set priority (`P1` Urgent, `P2` High, `P3` Medium, `P4` Low) |
 | `m` | Move task to another workspace |
