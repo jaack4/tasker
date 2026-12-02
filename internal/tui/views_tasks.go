@@ -82,6 +82,8 @@ func (m *Model) renderFooter() string {
 			{"f", "filter"},
 			{"w", "workspace"},
 			{"j/k", "select"},
+			{"e", "edit"},
+			{"dd", "delete"},
 			{"H", "tasks"},
 			{"?", "help"},
 		})
@@ -99,6 +101,8 @@ func (m *Model) renderFooter() string {
 	} else {
 		left = renderHintPairs([][2]string{
 			{"a", "add"},
+			{"e", "edit"},
+			{"dd", "delete"},
 			{"s", "start"},
 			{"x", "done"},
 			{"1-4", "prio"},

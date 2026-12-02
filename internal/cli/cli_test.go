@@ -77,3 +77,31 @@ func TestCLIEndToEnd(t *testing.T) {
 		t.Fatalf("expected notes & timeline in show output, got:\n%s", showOut)
 	}
 }
+
+func TestCLIEditAndRemoveFromHistory(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "tasker.db")
+
+	runCLI(t, dbPath, "add", "test task")
+	runCLI(t, dbPath, "add", "keep me")
+	runCLI(t, dbPath, "done", "1")
+	runCLI(t, dbPath, "done", "2")
+
+	out := runCLI(t, dbPath, "edit", "2", "--title", "kept task", "--notes", "edited")
+	if !strings.Contains(out, "kept task") {
+		t.Fatalf("expected edit output, got %q", out)
+	}
+	show := runCLI(t, dbPath, "show", "2")
+	if !strings.Contains(show, "kept task") || !strings.Contains(show, "edited") {
+		t.Fatalf("expected edited title & notes in show, got:\n%s", show)
+	}
+
+	runCLI(t, dbPath, "rm", "1")
+	histJSON := runCLI(t, dbPath, "history", "today", "--json")
+	var hist model.DayHistory
+	if err := json.Unmarshal([]byte(histJSON), &hist); err != nil {
+		t.Fatalf("unmarshal history json: %v\nraw: %s", err, histJSON)
+	}
+	if hist.CompletedCount != 1 || len(hist.Items) != 1 || hist.Items[0].Task.Title != "kept task" {
+		t.Fatalf("expected only the kept task in history, got %+v", hist)
+	}
+}

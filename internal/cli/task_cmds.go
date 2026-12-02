@@ -443,3 +443,51 @@ func newRmCmd(openStore func() (*store.Store, error)) *cobra.Command {
 		},
 	}
 }
+
+func newEditCmd(openStore func() (*store.Store, error)) *cobra.Command {
+	var title, notes string
+	cmd := &cobra.Command{
+		Use:   "edit <id>",
+		Short: "Edit a task's title or notes",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			titleSet := cmd.Flags().Changed("title")
+			notesSet := cmd.Flags().Changed("notes")
+			if !titleSet && !notesSet {
+				return errors.New("nothing to change: pass --title and/or --notes")
+			}
+			id, err := parseID(args[0])
+			if err != nil {
+				return err
+			}
+			s, err := openStore()
+			if err != nil {
+				return err
+			}
+			defer s.Close()
+
+			t, err := s.GetTask(id)
+			if err != nil {
+				return err
+			}
+			if titleSet {
+				t.Title = strings.TrimSpace(title)
+				if t.Title == "" {
+					return errors.New("title cannot be empty")
+				}
+			}
+			if notesSet {
+				t.Notes = notes
+			}
+			updated, err := s.UpdateTask(t.ID, t.Title, t.Notes, t.WorkspaceID, t.Priority, t.Status)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "✎ Updated #%d %s\n", updated.ID, updated.Title)
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&title, "title", "t", "", "New task title")
+	cmd.Flags().StringVarP(&notes, "notes", "n", "", "New task notes (pass \"\" to clear)")
+	return cmd
+}

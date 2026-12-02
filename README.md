@@ -78,7 +78,8 @@ tasker done 1
 tasker status 2 blocked
 tasker prio 2 high
 tasker mv 2 Inbox
-tasker rm 2
+tasker edit 2 --title "Write benchmarks" --notes "cover the hot path"
+tasker rm 2                      # Permanently deletes the task and its history
 
 # Look back at what you got done
 tasker history                   # Today's completed tasks
@@ -141,6 +142,9 @@ tasker ws rm Labs                # Safely moves tasks back to Inbox
 | `t` | Jump to Today |
 | `f` / `Tab` | Toggle **Completed only** ↔ **All day activity** |
 | `w` | Cycle workspace filter |
+| `e` / `Enter` | Edit the selected task |
+| `dd` | Delete the selected task, removing it from history (with confirmation) |
+| `x` / `s` / `1`-`4` | Toggle done / start / set priority on the selected task |
 
 ## Themes
 

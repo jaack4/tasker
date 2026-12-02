@@ -351,6 +351,7 @@ func (m *Model) renderHelpModal() string {
 			{"{ / }", "Prev / next week"},
 			{"p / n", "Prev / next active day"},
 			{"t / f / w", "Today / filter / ws"},
+			{"e / dd", "Edit / delete task"},
 		}),
 		section("Search & Commands", [][2]string{
 			{"/  :", "Search / command bar"},

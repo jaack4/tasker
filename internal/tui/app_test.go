@@ -396,3 +396,70 @@ func TestSidebarCollapseToggle(t *testing.T) {
 		t.Fatalf("expected saved sidebar_collapsed=0, got %q", v)
 	}
 }
+
+func TestEditAndDeleteTaskFromHistory(t *testing.T) {
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+
+	now := time.Date(2026, 12, 1, 16, 0, 0, 0, time.Local)
+	s.SetClock(func() time.Time { return now })
+
+	for _, title := range []string{"test task", "real task"} {
+		task, err := s.CreateTask(0, title, "", model.PriorityMedium, model.StatusTodo)
+		if err != nil {
+			t.Fatalf("create task: %v", err)
+		}
+		_, _ = s.SetTaskStatus(task.ID, model.StatusDone)
+	}
+
+	m := NewModel(s)
+	m.nowFn = func() time.Time { return now }
+	m.historyDate = localMidnight(now)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 34})
+	m.Update(keyMsg("H"))
+
+	if m.historyData == nil || len(m.historyData.Items) != 2 {
+		t.Fatalf("expected 2 items in history, got %+v", m.historyData)
+	}
+	if !strings.Contains(m.View(), "dd") {
+		t.Fatalf("expected History footer to advertise dd delete")
+	}
+
+	// Edit the selected task's title from History.
+	m.historyIndex = 0
+	target := m.selectedTask()
+	m.Update(keyMsg("e"))
+	if m.mode != ModeTaskForm || m.editingTaskID != target.ID {
+		t.Fatalf("expected edit form for task %d, got mode=%v editing=%d", target.ID, m.mode, m.editingTaskID)
+	}
+	m.titleInput.SetValue("renamed task")
+	m.Update(keyMsg("enter"))
+	if m.mode != ModeNormal || m.view != ViewHistory {
+		t.Fatalf("expected back in History normal mode, got mode=%v view=%v", m.mode, m.view)
+	}
+	if got, _ := s.GetTask(target.ID); got == nil || got.Title != "renamed task" {
+		t.Fatalf("expected task renamed, got %+v", got)
+	}
+
+	// Delete it from History with dd + confirm.
+	m.historyIndex = 0
+	victim := m.selectedTask()
+	m.Update(keyMsg("d"))
+	m.Update(keyMsg("d"))
+	if m.mode != ModeConfirmDelete {
+		t.Fatalf("expected delete confirmation, got %v", m.mode)
+	}
+	m.Update(keyMsg("y"))
+	if len(m.historyData.Items) != 1 || m.historyData.Items[0].Task.ID == victim.ID {
+		t.Fatalf("expected deleted task gone from history, got %+v", m.historyData.Items)
+	}
+	if m.historyData.CompletedCount != 1 || m.stats.DoneToday != 1 {
+		t.Fatalf("expected counts to drop to 1, got completed=%d doneToday=%d", m.historyData.CompletedCount, m.stats.DoneToday)
+	}
+	if _, err := s.GetTask(victim.ID); err == nil {
+		t.Fatalf("expected task %d deleted from store", victim.ID)
+	}
+}
