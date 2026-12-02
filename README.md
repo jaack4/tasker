@@ -1,7 +1,5 @@
 <div align="center">
 
-<img src="assets/icon.svg" width="72" height="72" alt="tasker icon">
-
 # tasker
 
 **A fast, keyboard-first, vim-style CLI & TUI todo tracker with day-by-day history.**
