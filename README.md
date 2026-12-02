@@ -17,7 +17,7 @@ go install ./cmd/tasker
 ./tasker
 ```
 
-Data is stored locally in SQLite (`~/Library/Application Support/tasker/tasker.db` on macOS, or `$XDG_CONFIG_HOME/tasker/tasker.db` on Linux). Override with `--db <path>` or `TASKER_DB`.
+Data is stored locally in SQLite (`~/Library/Application Support/tasker/tasker-go.db` on macOS, or `$XDG_CONFIG_HOME/tasker/tasker-go.db` on Linux) so it won't collide with other implementations. Override with `--db <path>` or `TASKER_DB`.
 
 ## Features
 

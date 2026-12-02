@@ -26,9 +26,9 @@ func DefaultDBPath() (string, error) {
 		if herr != nil {
 			return "", fmt.Errorf("resolve user home dir: %w", herr)
 		}
-		return filepath.Join(home, ".tasker", "tasker.db"), nil
+		return filepath.Join(home, ".tasker", "tasker-go.db"), nil
 	}
-	return filepath.Join(cfgDir, "tasker", "tasker.db"), nil
+	return filepath.Join(cfgDir, "tasker", "tasker-go.db"), nil
 }
 
 // NewRootCmd builds the root Cobra command tree.
