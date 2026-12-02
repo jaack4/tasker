@@ -1,12 +1,15 @@
 .PHONY: build install test vet clean
 
 BINARY := tasker
+BINDIR ?= $(HOME)/.local/bin
 
 build:
 	go build -o $(BINARY) ./cmd/tasker
 
 install:
-	go install ./cmd/tasker
+	mkdir -p $(BINDIR)
+	GOBIN=$(BINDIR) go install ./cmd/tasker
+	@echo "Installed $(BINARY) to $(BINDIR)/$(BINARY)"
 
 test:
 	go test -v ./...

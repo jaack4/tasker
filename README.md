@@ -53,7 +53,7 @@ go install github.com/jaack4/tasker/cmd/tasker@latest
 git clone https://github.com/jaack4/tasker.git
 cd tasker
 make build      # outputs ./tasker
-make install    # installs to $GOPATH/bin
+make install    # installs to ~/.local/bin (override with BINDIR=/path)
 ```
 
 ## Usage
