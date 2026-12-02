@@ -126,7 +126,9 @@ func printDayHistory(cmd *cobra.Command, d time.Time, hist *model.DayHistory, co
 		ts := cliMuted.Render(item.LastEventAt.Local().Format("15:04"))
 		badge := cliSuccess.Render("✓ done")
 		if !item.CompletedOn {
-			if item.StartedOn {
+			if len(item.Events) > 0 && item.Events[len(item.Events)-1].EventType == model.EventReopened {
+				badge = cliWarn.Render("↺ reopened")
+			} else if item.StartedOn {
 				badge = cliSky.Render("▶ started")
 			} else if item.CreatedOn {
 				badge = cliPrimary.Render("+ created")

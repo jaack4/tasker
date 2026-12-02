@@ -181,21 +181,48 @@ func TestHistoryByDayAndStreak(t *testing.T) {
 	current = current.Add(2 * time.Hour)
 	_, _ = s.SetTaskStatus(t2.ID, model.StatusDone)
 
-	// Day 3: create and complete t3, reopen t1 (should NOT erase Day 1 completion history!).
+	// Day 3: create and complete t3, plus create and reopen a task on Day 3.
 	current = day3
 	t3, _ := s.CreateTask(work.ID, "Release v1", "", model.PriorityUrgent, model.StatusTodo)
 	current = current.Add(15 * time.Minute)
 	_, _ = s.SetTaskStatus(t3.ID, model.StatusDone)
-	current = current.Add(15 * time.Minute)
-	_, _ = s.ToggleTaskDone(t1.ID) // reopen t1 on Day 3
 
-	// Day 1 still shows t1 completed even though t1 was reopened on Day 3!
+	tReopen, _ := s.CreateTask(work.ID, "Accidental done", "", model.PriorityLow, model.StatusTodo)
+	current = current.Add(5 * time.Minute)
+	_, _ = s.SetTaskStatus(tReopen.ID, model.StatusDone)
+	current = current.Add(5 * time.Minute)
+	_, _ = s.ToggleTaskDone(tReopen.ID) // reopen — should no longer count as done!
+
+	// Day 1 shows t1 completed.
 	h1, err := s.GetDayHistory("2026-11-29", 0, true)
 	if err != nil {
 		t.Fatalf("day1 history: %v", err)
 	}
 	if h1.CompletedCount != 1 || len(h1.Items) != 1 || h1.Items[0].Task.ID != t1.ID {
 		t.Fatalf("expected t1 completed on day1, got %+v", h1)
+	}
+
+	// Day 3 completed history includes only t3 (tReopen was reopened!).
+	h3, err := s.GetDayHistory("2026-12-01", 0, true)
+	if err != nil {
+		t.Fatalf("day3 history: %v", err)
+	}
+	if h3.CompletedCount != 1 || len(h3.Items) != 1 || h3.Items[0].Task.ID != t3.ID {
+		t.Fatalf("expected only t3 completed on day3 after reopening tReopen, got %+v", h3)
+	}
+
+	// Day 3 all activity still includes tReopen, with CompletedOn == false.
+	h3All, err := s.GetDayHistory("2026-12-01", 0, false)
+	if err != nil {
+		t.Fatalf("day3 all history: %v", err)
+	}
+	if len(h3All.Items) != 2 {
+		t.Fatalf("expected 2 activity items on day3, got %+v", h3All)
+	}
+	for _, it := range h3All.Items {
+		if it.Task.ID == tReopen.ID && it.CompletedOn {
+			t.Fatalf("expected reopened task to have CompletedOn=false")
+		}
 	}
 
 	// Day 1 all activity includes both t1 and t2 (t2 was created on Day 1).

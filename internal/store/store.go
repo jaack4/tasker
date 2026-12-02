@@ -131,7 +131,8 @@ CREATE TABLE IF NOT EXISTS tasks (
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL,
 	started_at TEXT,
-	completed_at TEXT
+	completed_at TEXT,
+	completed_date TEXT
 );
 
 CREATE TABLE IF NOT EXISTS task_events (
@@ -160,6 +161,7 @@ CREATE TABLE IF NOT EXISTS settings (
 	schemaIndexes := `
 CREATE INDEX IF NOT EXISTS idx_tasks_workspace ON tasks(workspace_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+CREATE INDEX IF NOT EXISTS idx_tasks_completed_date ON tasks(completed_date);
 CREATE INDEX IF NOT EXISTS idx_events_local_date ON task_events(local_date);
 CREATE INDEX IF NOT EXISTS idx_events_task_id ON task_events(task_id);
 CREATE INDEX IF NOT EXISTS idx_events_date_type ON task_events(local_date, event_type);
@@ -282,6 +284,39 @@ ALTER TABLE task_events_migrated RENAME TO task_events;
 			return err
 		}
 	}
+
+	// 3. Ensure tasks has completed_date and backfill existing done tasks.
+	taskCols, err := s.tableColumns("tasks")
+	if err != nil {
+		return err
+	}
+	if !taskCols["completed_date"] {
+		if _, err := s.db.Exec(`ALTER TABLE tasks ADD COLUMN completed_date TEXT`); err != nil {
+			return err
+		}
+	}
+	rows, err := s.db.Query(`SELECT id, completed_at FROM tasks WHERE status = 'done' AND completed_at IS NOT NULL AND (completed_date IS NULL OR completed_date = '')`)
+	if err == nil {
+		type doneRow struct {
+			id          int64
+			completedAt string
+		}
+		var toBackfill []doneRow
+		for rows.Next() {
+			var r doneRow
+			if scanErr := rows.Scan(&r.id, &r.completedAt); scanErr == nil {
+				toBackfill = append(toBackfill, r)
+			}
+		}
+		_ = rows.Close()
+		for _, r := range toBackfill {
+			if ts := parseTS(r.completedAt); !ts.IsZero() {
+				_, _ = s.db.Exec(`UPDATE tasks SET completed_date = ? WHERE id = ?`, localDateOf(ts), r.id)
+			}
+		}
+	}
+	// Ensure reopened / non-done tasks never carry a stale completed_date.
+	_, _ = s.db.Exec(`UPDATE tasks SET completed_date = NULL WHERE status != 'done' AND completed_date IS NOT NULL`)
 
 	return nil
 }
@@ -573,12 +608,13 @@ func (s *Store) CreateTask(workspaceID int64, title, notes string, priority mode
 	nowStr := formatTS(now)
 	dateStr := localDateOf(now)
 
-	var startedAt, completedAt sql.NullString
+	var startedAt, completedAt, completedDate sql.NullString
 	if status == model.StatusInProgress {
 		startedAt = sql.NullString{String: nowStr, Valid: true}
 	}
 	if status == model.StatusDone {
 		completedAt = sql.NullString{String: nowStr, Valid: true}
+		completedDate = sql.NullString{String: dateStr, Valid: true}
 	}
 
 	tx, err := s.db.Begin()
@@ -588,9 +624,9 @@ func (s *Store) CreateTask(workspaceID int64, title, notes string, priority mode
 	defer func() { _ = tx.Rollback() }()
 
 	res, err := tx.Exec(`
-		INSERT INTO tasks (workspace_id, title, notes, status, priority, created_at, updated_at, started_at, completed_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, workspaceID, title, notes, string(status), int(priority), nowStr, nowStr, startedAt, completedAt)
+		INSERT INTO tasks (workspace_id, title, notes, status, priority, created_at, updated_at, started_at, completed_at, completed_date)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, workspaceID, title, notes, string(status), int(priority), nowStr, nowStr, startedAt, completedAt, completedDate)
 	if err != nil {
 		return nil, fmt.Errorf("insert task: %w", err)
 	}
@@ -793,6 +829,10 @@ func (s *Store) UpdateTask(id int64, title, notes string, workspaceID int64, pri
 
 	startedAt := nullableTS(existing.StartedAt)
 	completedAt := nullableTS(existing.CompletedAt)
+	var completedDate sql.NullString
+	if existing.Status == model.StatusDone && existing.CompletedAt != nil && !existing.CompletedAt.IsZero() {
+		completedDate = sql.NullString{String: localDateOf(*existing.CompletedAt), Valid: true}
+	}
 
 	if status != existing.Status {
 		if status == model.StatusInProgress && !startedAt.Valid {
@@ -800,8 +840,10 @@ func (s *Store) UpdateTask(id int64, title, notes string, workspaceID int64, pri
 		}
 		if status == model.StatusDone {
 			completedAt = sql.NullString{String: nowStr, Valid: true}
+			completedDate = sql.NullString{String: dateStr, Valid: true}
 		} else if existing.Status == model.StatusDone {
 			completedAt = sql.NullString{Valid: false}
+			completedDate = sql.NullString{Valid: false}
 		}
 	}
 
@@ -813,9 +855,9 @@ func (s *Store) UpdateTask(id int64, title, notes string, workspaceID int64, pri
 
 	_, err = tx.Exec(`
 		UPDATE tasks
-		SET workspace_id = ?, title = ?, notes = ?, status = ?, priority = ?, updated_at = ?, started_at = ?, completed_at = ?
+		SET workspace_id = ?, title = ?, notes = ?, status = ?, priority = ?, updated_at = ?, started_at = ?, completed_at = ?, completed_date = ?
 		WHERE id = ?
-	`, workspaceID, title, notes, string(status), int(priority), nowStr, startedAt, completedAt, id)
+	`, workspaceID, title, notes, string(status), int(priority), nowStr, startedAt, completedAt, completedDate, id)
 	if err != nil {
 		return nil, fmt.Errorf("update task: %w", err)
 	}
@@ -1013,12 +1055,13 @@ WHERE e.local_date = ?
 			item.LastEventAt = e.OccurredAt
 		}
 		switch e.EventType {
-		case model.EventCompleted:
-			item.CompletedOn = true
 		case model.EventStarted:
 			item.StartedOn = true
 		case model.EventCreated:
 			item.CreatedOn = true
+		}
+		if t.Status == model.StatusDone && t.CompletedAt != nil && localDateOf(*t.CompletedAt) == localDate {
+			item.CompletedOn = true
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -1062,7 +1105,6 @@ func (s *Store) GetDayCounts(startDate, endDate string, workspaceID int64) (map[
 	query := `
 SELECT
 	e.local_date,
-	COUNT(DISTINCT CASE WHEN e.event_type = 'completed' THEN e.task_id END) AS completed_cnt,
 	COUNT(DISTINCT CASE WHEN e.event_type = 'started' THEN e.task_id END) AS started_cnt,
 	COUNT(DISTINCT CASE WHEN e.event_type = 'created' THEN e.task_id END) AS created_cnt,
 	COUNT(*) AS total_events
@@ -1086,36 +1128,84 @@ WHERE e.local_date >= ? AND e.local_date <= ?
 	counts := make(map[string]model.DayCount)
 	for rows.Next() {
 		var dc model.DayCount
-		if err := rows.Scan(&dc.Date, &dc.CompletedCount, &dc.StartedCount, &dc.CreatedCount, &dc.TotalEvents); err != nil {
+		if err := rows.Scan(&dc.Date, &dc.StartedCount, &dc.CreatedCount, &dc.TotalEvents); err != nil {
 			return nil, err
 		}
 		counts[dc.Date] = dc
 	}
-	return counts, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Count currently-completed tasks by completed_date so reopened tasks are never counted as done.
+	doneQuery := `
+SELECT completed_date, COUNT(*)
+FROM tasks
+WHERE status = 'done'
+  AND completed_date >= ?
+  AND completed_date <= ?
+`
+	doneArgs := []any{startDate, endDate}
+	if workspaceID > 0 {
+		doneQuery += " AND workspace_id = ?"
+		doneArgs = append(doneArgs, workspaceID)
+	}
+	doneQuery += " GROUP BY completed_date"
+
+	doneRows, err := s.db.Query(doneQuery, doneArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("get day completed counts: %w", err)
+	}
+	defer doneRows.Close()
+
+	for doneRows.Next() {
+		var d string
+		var cnt int
+		if err := doneRows.Scan(&d, &cnt); err != nil {
+			return nil, err
+		}
+		dc := counts[d]
+		dc.Date = d
+		dc.CompletedCount = cnt
+		counts[d] = dc
+	}
+	return counts, doneRows.Err()
 }
 
 // FindAdjacentActiveDate returns the nearest date before or after localDate that has events.
 func (s *Store) FindAdjacentActiveDate(localDate string, workspaceID int64, completedOnly bool, forward bool) (string, error) {
 	op := "<"
-	agg := "MAX(e.local_date)"
+	aggFn := "MAX"
 	if forward {
 		op = ">"
-		agg = "MIN(e.local_date)"
+		aggFn = "MIN"
 	}
 
-	query := fmt.Sprintf(`
-SELECT %s
+	var query string
+	args := []any{localDate}
+	if completedOnly {
+		query = fmt.Sprintf(`
+SELECT %s(completed_date)
+FROM tasks
+WHERE status = 'done'
+  AND completed_date IS NOT NULL
+  AND completed_date %s ?
+`, aggFn, op)
+		if workspaceID > 0 {
+			query += " AND workspace_id = ?"
+			args = append(args, workspaceID)
+		}
+	} else {
+		query = fmt.Sprintf(`
+SELECT %s(e.local_date)
 FROM task_events e
 JOIN tasks t ON t.id = e.task_id
 WHERE e.local_date %s ?
-`, agg, op)
-	args := []any{localDate}
-	if workspaceID > 0 {
-		query += " AND t.workspace_id = ?"
-		args = append(args, workspaceID)
-	}
-	if completedOnly {
-		query += " AND e.event_type = 'completed'"
+`, aggFn, op)
+		if workspaceID > 0 {
+			query += " AND t.workspace_id = ?"
+			args = append(args, workspaceID)
+		}
 	}
 
 	var found sql.NullString
@@ -1145,28 +1235,20 @@ func (s *Store) GetStats(today string) (Stats, error) {
 		SELECT
 			COALESCE(SUM(CASE WHEN status IN ('todo', 'in_progress', 'blocked') THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0)
+			COALESCE(SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN status = 'done' AND completed_date = ? THEN 1 ELSE 0 END), 0)
 		FROM tasks
-	`).Scan(&st.ActiveCount, &st.InProgressCnt, &st.TotalDone)
-	if err != nil {
-		return st, err
-	}
-
-	err = s.db.QueryRow(`
-		SELECT COUNT(DISTINCT task_id)
-		FROM task_events
-		WHERE local_date = ? AND event_type = 'completed'
-	`, today).Scan(&st.DoneToday)
+	`, today).Scan(&st.ActiveCount, &st.InProgressCnt, &st.TotalDone, &st.DoneToday)
 	if err != nil {
 		return st, err
 	}
 
 	// Calculate consecutive-day completion streak ending today (or yesterday if none today yet).
 	rows, err := s.db.Query(`
-		SELECT DISTINCT local_date
-		FROM task_events
-		WHERE event_type = 'completed' AND local_date <= ?
-		ORDER BY local_date DESC
+		SELECT DISTINCT completed_date
+		FROM tasks
+		WHERE status = 'done' AND completed_date IS NOT NULL AND completed_date <= ?
+		ORDER BY completed_date DESC
 		LIMIT 365
 	`, today)
 	if err != nil {

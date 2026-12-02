@@ -252,3 +252,44 @@ func TestThemePickerPreviewRevertAndSave(t *testing.T) {
 		t.Fatalf("expected persisted glacier theme, got %q", saved)
 	}
 }
+
+func TestReopenTaskFromHistoryUpdatesCompletedView(t *testing.T) {
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+
+	now := time.Date(2026, 12, 1, 16, 0, 0, 0, time.Local)
+	s.SetClock(func() time.Time { return now })
+
+	task, err := s.CreateTask(0, "Fix reopen bug", "", model.PriorityHigh, model.StatusTodo)
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	_, _ = s.SetTaskStatus(task.ID, model.StatusDone)
+
+	m := NewModel(s)
+	m.nowFn = func() time.Time { return now }
+	m.historyDate = localMidnight(now)
+	m.Update(keyMsg("H"))
+
+	if m.historyData == nil || m.historyData.CompletedCount != 1 || len(m.historyData.Items) != 1 {
+		t.Fatalf("expected 1 completed item in history, got %+v", m.historyData)
+	}
+
+	// Reopen directly from History with 'x'
+	m.Update(keyMsg("x"))
+	if m.historyData.CompletedCount != 0 || len(m.historyData.Items) != 0 {
+		t.Fatalf("expected reopened task removed from completed history, got %+v", m.historyData)
+	}
+	if m.stats.DoneToday != 0 {
+		t.Fatalf("expected DoneToday=0 after reopen, got %d", m.stats.DoneToday)
+	}
+
+	// Switch back to Tasks view: task is active again!
+	m.Update(keyMsg("H"))
+	if len(m.tasks) != 1 || m.tasks[0].Status != model.StatusTodo {
+		t.Fatalf("expected task back in active list as Todo, got %+v", m.tasks)
+	}
+}

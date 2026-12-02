@@ -214,6 +214,8 @@ func (m *Model) renderHistoryRow(item model.DayActivityItem, selected bool, cont
 	switch {
 	case item.CompletedOn:
 		primaryBadge = renderEventBadge(model.EventCompleted)
+	case len(item.Events) > 0 && item.Events[len(item.Events)-1].EventType == model.EventReopened:
+		primaryBadge = renderEventBadge(model.EventReopened)
 	case item.StartedOn:
 		primaryBadge = renderEventBadge(model.EventStarted)
 	case item.CreatedOn:
