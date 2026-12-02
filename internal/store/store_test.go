@@ -456,6 +456,55 @@ func TestTimerSwitchCompleteAndDelete(t *testing.T) {
 	}
 }
 
+func TestDiscardTimerDropsOnlyThisSession(t *testing.T) {
+	s := openTestStore(t)
+	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.Local)
+	s.SetClock(func() time.Time { return now })
+	task, _ := s.CreateTask(0, "Focus", "", model.PriorityMedium, model.StatusTodo)
+
+	// An earlier session that was kept.
+	if _, err := s.StartTimer(task.ID, model.TimerStopwatch, model.PomodoroConfig{}); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	now = now.Add(10 * time.Minute)
+	if _, err := s.StopTimer(); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+
+	// A pomodoro that logs one session, then is resumed and discarded mid-focus.
+	now = now.Add(time.Minute)
+	if _, err := s.StartTimer(task.ID, model.TimerPomodoro, model.PomodoroConfig{Focus: 25 * time.Minute, ShortBreak: 5 * time.Minute}); err != nil {
+		t.Fatalf("start pomo: %v", err)
+	}
+	now = now.Add(time.Hour)
+	if _, err := s.ResumeTimer(); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	now = now.Add(7 * time.Minute)
+	tm, discarded, err := s.DiscardTimer()
+	if err != nil {
+		t.Fatalf("discard: %v", err)
+	}
+	if discarded != 32*time.Minute {
+		t.Fatalf("discarded = %v, want 32m", discarded)
+	}
+	if tm.TaskTracked != 10*time.Minute {
+		t.Fatalf("returned task tracked = %v, want 10m", tm.TaskTracked)
+	}
+	if got, _ := s.GetTask(task.ID); got.Tracked() != 10*time.Minute {
+		t.Fatalf("tracked after discard = %v, want 10m", got.Tracked())
+	}
+	if hist, _ := s.GetDayHistory(now.Format("2006-01-02"), 0, false); hist.TrackedSeconds != 600 {
+		t.Fatalf("day focused seconds = %d, want 600", hist.TrackedSeconds)
+	}
+	if tm, _ := s.GetTimer(); tm != nil {
+		t.Fatalf("expected no timer after discard, got %+v", tm)
+	}
+	if _, _, err := s.DiscardTimer(); !errors.Is(err, ErrNoTimer) {
+		t.Fatalf("expected ErrNoTimer, got %v", err)
+	}
+}
+
 func TestPomodoroConfigRoundTrip(t *testing.T) {
 	s := openTestStore(t)
 	cfg, err := s.PomodoroConfig()

@@ -95,6 +95,7 @@ tasker timer status              # Live clock, phase, and time tracked on the ta
 tasker timer status --short      # One plain line (empty when idle) for tmux / shell prompts
 tasker timer pause               # ...and `resume`, `skip` (next pomodoro phase)
 tasker timer stop --done         # Log the time and mark the task Done
+tasker timer stop --discard      # Stop without logging this session's time
 tasker timer config --focus 50 --break 10   # Change default pomodoro lengths
 
 # Manage workspaces
@@ -117,7 +118,7 @@ tasker ws rm Labs                # Safely moves tasks back to Inbox
 | `H` | Toggle **Tasks** ↔ **History (Day-by-Day)** view |
 | `i` | Toggle right-hand Details & Timeline pane |
 | `/` | Live search across titles, notes, and workspaces (`Esc` to clear) |
-| `:` | Open command bar (`:add`, `:ws`, `:pomo [50/10]`, `:timer stop\|pause\|resume\|skip`, `:notify on\|off`, `:date YYYY-MM-DD\|3d`, `:theme`, `:today`, `:history`, `:q`) |
+| `:` | Open command bar (`:add`, `:ws`, `:pomo [50/10]`, `:timer stop\|pause\|resume\|skip\|discard`, `:notify on\|off`, `:date YYYY-MM-DD\|3d`, `:theme`, `:today`, `:history`, `:q`) |
 | `T` | Open interactive theme picker with live preview |
 | `B` | Hide / show the Workspaces sidebar (remembered; `h` / `Tab` still peeks it open). Also `:sidebar [show\|hide]` |
 | `P` | Toggle **pro mode**: hides every on-screen key hint for a minimal UI (remembered; `?` still shows the cheat sheet). Also `:pro [on\|off]` |
@@ -137,6 +138,7 @@ tasker ws rm Labs                # Safely moves tasks back to Inbox
 | `t` | Start a stopwatch timer on the task (or pause / resume it if it's the one being timed) |
 | `p` | Start a pomodoro on the task (or pause / resume its timer) |
 | `:timer stop` | Stop the timer and log its time (finishing the task or timing another one also stops it) |
+| `:timer discard` | Stop the timer and throw away the time it tracked this session (earlier sessions are kept) |
 | `S` | Open status picker (`t` Todo, `s` In Progress, `b` Blocked, `d` Done, `c` Cancelled) |
 | `1` / `2` / `3` / `4` | Set priority (`P1` Urgent, `P2` High, `P3` Medium, `P4` Low) |
 | `m` | Move task to another workspace |
@@ -166,6 +168,7 @@ Only one timer runs at a time; starting another switches over and logs the previ
 - **Stopwatch (`t`)** shows the task's total tracked time and keeps counting until you pause it (`t` again) or stop it (`:timer stop`).
 - **Pomodoro (`p`)** runs a focus session, then rolls straight into its break. When the break ends it waits for you (`p` to start the next session), so an unattended timer never logs phantom focus time. Use `:pomo 50/10` for a custom one-off length, or `tasker timer config` to change the defaults.
 - Only focus time is credited to the task. Breaks and paused time are not.
+- Started one by mistake? `:timer discard` (or `tasker timer stop --discard`) ends it without logging any of this session's time.
 - Completing, cancelling, or deleting the timed task stops its timer automatically.
 - The task details pane shows the live timer and total **Tracked** time, and History shows how long you focused each day.
 - When a session or break ends while the TUI is open, tasker rings the terminal bell and sends a desktop notification (`osascript` on macOS, `notify-send` on Linux). Toggle this with `:notify on|off`.

@@ -612,6 +612,20 @@ func TestTUITimerAndPomodoro(t *testing.T) {
 	typeString(m, "timer stop")
 	m.Update(keyMsg("enter"))
 
+	// :timer discard ends a timer without adding its time to the task.
+	m.Update(keyMsg("p"))
+	now = now.Add(5 * time.Minute)
+	tick()
+	m.Update(keyMsg(":"))
+	typeString(m, "timer discard")
+	m.Update(keyMsg("enter"))
+	if m.timer != nil {
+		t.Fatalf("expected timer discarded, got %+v", m.timer)
+	}
+	if got := m.tasks[0].Tracked(); got != 13*time.Minute+34*time.Second {
+		t.Fatalf("tracked after discard = %v, want unchanged 13m34s", got)
+	}
+
 	// :pomo 1/1 starts a short pomodoro; ticking past the focus session notifies.
 	m.Update(keyMsg(":"))
 	typeString(m, "pomo 1/1")

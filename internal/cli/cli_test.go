@@ -148,6 +148,15 @@ func TestCLITimer(t *testing.T) {
 		t.Fatalf("expected idle status, got %q", out)
 	}
 
+	runCLI(t, dbPath, "add", "Oops")
+	runCLI(t, dbPath, "timer", "start", "2", "--pomo")
+	if out := runCLI(t, dbPath, "timer", "stop", "--discard"); !strings.Contains(out, "Discarded timer") || !strings.Contains(out, "not logged") {
+		t.Fatalf("expected discard output, got %q", out)
+	}
+	if out := runCLI(t, dbPath, "timer", "status"); !strings.Contains(out, "No timer running") {
+		t.Fatalf("expected idle status after discard, got %q", out)
+	}
+
 	out = runCLI(t, dbPath, "timer", "config", "--focus", "45", "--every", "3")
 	if !strings.Contains(out, "45m") || !strings.Contains(out, "every 3") {
 		t.Fatalf("unexpected config output: %q", out)

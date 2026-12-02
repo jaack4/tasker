@@ -279,10 +279,10 @@ func newTimerSimpleCmd(openStore func() (*store.Store, error), use, short string
 }
 
 func newTimerStopCmd(openStore func() (*store.Store, error)) *cobra.Command {
-	var markDone bool
+	var markDone, discard bool
 	cmd := &cobra.Command{
 		Use:   "stop",
-		Short: "Stop the timer and log the tracked time",
+		Short: "Stop the timer and log the tracked time (--discard to throw it away)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			s, err := openStore()
@@ -290,7 +290,13 @@ func newTimerStopCmd(openStore func() (*store.Store, error)) *cobra.Command {
 				return err
 			}
 			defer s.Close()
-			t, err := s.StopTimer()
+			var t *model.Timer
+			var discarded time.Duration
+			if discard {
+				t, discarded, err = s.DiscardTimer()
+			} else {
+				t, err = s.StopTimer()
+			}
 			if errors.Is(err, store.ErrNoTimer) {
 				return errors.New("no timer is running")
 			}
@@ -298,12 +304,17 @@ func newTimerStopCmd(openStore func() (*store.Store, error)) *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			session, _ := s.TrackedSince(t.TaskID, t.StartedAt)
-			msg := fmt.Sprintf("■ Stopped timer on #%d %s — %s tracked this session", t.TaskID, t.TaskTitle, model.FormatDuration(session))
-			if t.Mode == model.TimerPomodoro && t.Pomodoros > 0 {
-				msg += fmt.Sprintf(", %d pomodoro", t.Pomodoros)
-				if t.Pomodoros > 1 {
-					msg += "s"
+			var msg string
+			if discard {
+				msg = fmt.Sprintf("✕ Discarded timer on #%d %s — %s not logged", t.TaskID, t.TaskTitle, model.FormatDuration(discarded))
+			} else {
+				session, _ := s.TrackedSince(t.TaskID, t.StartedAt)
+				msg = fmt.Sprintf("■ Stopped timer on #%d %s — %s tracked this session", t.TaskID, t.TaskTitle, model.FormatDuration(session))
+				if t.Mode == model.TimerPomodoro && t.Pomodoros > 0 {
+					msg += fmt.Sprintf(", %d pomodoro", t.Pomodoros)
+					if t.Pomodoros > 1 {
+						msg += "s"
+					}
 				}
 			}
 			fmt.Fprintln(out, msg)
@@ -318,6 +329,7 @@ func newTimerStopCmd(openStore func() (*store.Store, error)) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVarP(&markDone, "done", "d", false, "Also mark the timed task as Done")
+	cmd.Flags().BoolVar(&discard, "discard", false, "Throw away the time tracked this session instead of logging it")
 	return cmd
 }
 

@@ -300,6 +300,70 @@ func (s *Store) StopTimer() (*model.Timer, error) {
 	})
 }
 
+// DiscardTimer stops and clears the active timer without keeping any of its time:
+// focus time already logged during this session (since the timer started) is
+// deleted, and the open stretch is never logged. Time tracked on the task by
+// earlier sessions is kept. It returns the timer's final state and how much
+// focus time was thrown away.
+func (s *Store) DiscardTimer() (*model.Timer, time.Duration, error) {
+	t, err := s.loadTimer()
+	if err != nil {
+		return nil, 0, err
+	}
+	if t == nil {
+		return nil, 0, ErrNoTimer
+	}
+	now := s.now()
+	var discarded time.Duration
+	for _, seg := range append(t.Advance(now), segList(t.Stop(now))...) {
+		discarded += seg.Duration().Round(time.Second)
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	rows, err := tx.Query(`SELECT id, started_at, seconds FROM time_entries WHERE task_id = ?`, t.TaskID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("discard timer: %w", err)
+	}
+	var ids []int64
+	for rows.Next() {
+		var id, secs int64
+		var startRaw string
+		if err := rows.Scan(&id, &startRaw, &secs); err != nil {
+			rows.Close()
+			return nil, 0, err
+		}
+		if !parseTS(startRaw).Before(t.StartedAt) {
+			ids = append(ids, id)
+			discarded += time.Duration(secs) * time.Second
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	for _, id := range ids {
+		if _, err := tx.Exec(`DELETE FROM time_entries WHERE id = ?`, id); err != nil {
+			return nil, 0, fmt.Errorf("discard time entry: %w", err)
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM active_timer WHERE id = 1`); err != nil {
+		return nil, 0, fmt.Errorf("clear timer: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, 0, err
+	}
+	t.TaskTracked -= discarded
+	if t.TaskTracked < 0 {
+		t.TaskTracked = 0
+	}
+	return t, discarded, nil
+}
+
 func (s *Store) stopTimerForTask(taskID int64) error {
 	t, err := s.loadTimer()
 	if err != nil || t == nil || t.TaskID != taskID {

@@ -219,7 +219,17 @@ func (m *Model) actionTimerStop() (tea.Model, tea.Cmd) {
 	return m, tea.Batch(m.afterTimerChange(nil, t.TaskID), m.setToast("success", msg))
 }
 
-// executeTimerCommand handles ":timer [start|pomo|pause|resume|skip|stop]".
+// actionTimerDiscard stops the timer and throws away the time it tracked this session.
+func (m *Model) actionTimerDiscard() (tea.Model, tea.Cmd) {
+	t, discarded, err := m.store.DiscardTimer()
+	if err != nil {
+		return m, m.timerErrToast(err)
+	}
+	msg := fmt.Sprintf("✕ Discarded timer: %s — %s not logged", truncateLine(t.TaskTitle, 32), model.FormatDuration(discarded))
+	return m, tea.Batch(m.afterTimerChange(nil, t.TaskID), m.setToast("info", msg))
+}
+
+// executeTimerCommand handles ":timer [start|pomo|pause|resume|skip|stop|discard]".
 func (m *Model) executeTimerCommand(arg string) (tea.Model, tea.Cmd) {
 	sub := strings.ToLower(strings.TrimSpace(arg))
 	switch sub {
@@ -246,8 +256,10 @@ func (m *Model) executeTimerCommand(arg string) (tea.Model, tea.Cmd) {
 		return m.actionTimerSkip()
 	case "stop", "end":
 		return m.actionTimerStop()
+	case "discard", "cancel":
+		return m.actionTimerDiscard()
 	default:
-		return m, m.setToast("error", "Usage: :timer [start|pomo|pause|resume|skip|stop]")
+		return m, m.setToast("error", "Usage: :timer [start|pomo|pause|resume|skip|stop|discard]")
 	}
 }
 
