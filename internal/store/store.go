@@ -112,7 +112,7 @@ func (s *Store) init() error {
 		}
 	}
 
-	schema := `
+	schemaTables := `
 CREATE TABLE IF NOT EXISTS workspaces (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	name TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -144,14 +144,28 @@ CREATE TABLE IF NOT EXISTS task_events (
 	local_date TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS settings (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+`
+	if _, err := s.db.Exec(schemaTables); err != nil {
+		return fmt.Errorf("init schema: %w", err)
+	}
+
+	if err := s.migrateLegacySchema(); err != nil {
+		return fmt.Errorf("migrate legacy schema: %w", err)
+	}
+
+	schemaIndexes := `
 CREATE INDEX IF NOT EXISTS idx_tasks_workspace ON tasks(workspace_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_events_local_date ON task_events(local_date);
 CREATE INDEX IF NOT EXISTS idx_events_task_id ON task_events(task_id);
 CREATE INDEX IF NOT EXISTS idx_events_date_type ON task_events(local_date, event_type);
 `
-	if _, err := s.db.Exec(schema); err != nil {
-		return fmt.Errorf("init schema: %w", err)
+	if _, err := s.db.Exec(schemaIndexes); err != nil {
+		return fmt.Errorf("init indexes: %w", err)
 	}
 
 	// Ensure default Inbox workspace exists.
@@ -169,6 +183,131 @@ CREATE INDEX IF NOT EXISTS idx_events_date_type ON task_events(local_date, event
 		return fmt.Errorf("check default workspace: %w", err)
 	}
 
+	return nil
+}
+
+func (s *Store) tableColumns(table string) (map[string]bool, error) {
+	rows, err := s.db.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	cols := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			return nil, err
+		}
+		cols[strings.ToLower(name)] = true
+	}
+	return cols, rows.Err()
+}
+
+// migrateLegacySchema seamlessly upgrades databases created by earlier prototypes.
+func (s *Store) migrateLegacySchema() error {
+	// 1. Ensure workspaces has color & sort_order columns.
+	wsCols, err := s.tableColumns("workspaces")
+	if err != nil {
+		return err
+	}
+	if !wsCols["color"] {
+		if _, err := s.db.Exec(`ALTER TABLE workspaces ADD COLUMN color TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+		rows, err := s.db.Query(`SELECT id, name FROM workspaces WHERE color = ''`)
+		if err == nil {
+			type wsRow struct {
+				id   int64
+				name string
+			}
+			var updates []wsRow
+			for rows.Next() {
+				var r wsRow
+				if scanErr := rows.Scan(&r.id, &r.name); scanErr == nil {
+					updates = append(updates, r)
+				}
+			}
+			_ = rows.Close()
+			for _, u := range updates {
+				c := pickDefaultWorkspaceColor(u.name)
+				if strings.EqualFold(u.name, DefaultWorkspaceName) {
+					c = DefaultWorkspaceColor
+				}
+				_, _ = s.db.Exec(`UPDATE workspaces SET color = ? WHERE id = ?`, c, u.id)
+			}
+		}
+	}
+	if !wsCols["sort_order"] {
+		if _, err := s.db.Exec(`ALTER TABLE workspaces ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+
+	// 2. Migrate legacy task_events (event_kind/old_value/new_value -> event_type/from_value/to_value).
+	evCols, err := s.tableColumns("task_events")
+	if err != nil {
+		return err
+	}
+	if !evCols["event_type"] && evCols["event_kind"] {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+
+		_, err = tx.Exec(`
+CREATE TABLE task_events_migrated (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+	event_type TEXT NOT NULL,
+	from_value TEXT NOT NULL DEFAULT '',
+	to_value TEXT NOT NULL DEFAULT '',
+	occurred_at TEXT NOT NULL,
+	local_date TEXT NOT NULL
+);
+INSERT INTO task_events_migrated (id, task_id, event_type, from_value, to_value, occurred_at, local_date)
+SELECT id, task_id, event_kind, COALESCE(old_value, ''), COALESCE(new_value, ''), occurred_at, local_date
+FROM task_events;
+DROP TABLE task_events;
+ALTER TABLE task_events_migrated RENAME TO task_events;
+`)
+		if err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// --- Settings ---
+
+func (s *Store) GetSetting(key string) (string, error) {
+	var val string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&val)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("get setting %q: %w", key, err)
+	}
+	return val, nil
+}
+
+func (s *Store) SetSetting(key, value string) error {
+	_, err := s.db.Exec(
+		`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		key, value,
+	)
+	if err != nil {
+		return fmt.Errorf("set setting %q: %w", key, err)
+	}
 	return nil
 }
 

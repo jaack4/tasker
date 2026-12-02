@@ -1,6 +1,8 @@
 package store
 
 import (
+	"database/sql"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -239,5 +241,71 @@ func TestHistoryByDayAndStreak(t *testing.T) {
 	}
 	if stats.DoneToday != 1 || stats.StreakDays != 3 {
 		t.Fatalf("expected DoneToday=1 StreakDays=3, got %+v", stats)
+	}
+}
+
+func TestMigrateLegacySchema(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "legacy.db")
+
+	// Seed a database with the legacy Rust prototype schema (no color/sort_order, event_kind).
+	raw, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	_, err = raw.Exec(`
+		CREATE TABLE workspaces (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+			created_at TEXT NOT NULL
+		);
+		CREATE TABLE tasks (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			workspace_id INTEGER NOT NULL REFERENCES workspaces(id),
+			title TEXT NOT NULL,
+			notes TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL DEFAULT 'todo',
+			priority INTEGER NOT NULL DEFAULT 3,
+			created_at TEXT NOT NULL,
+			started_at TEXT,
+			completed_at TEXT,
+			completed_date TEXT,
+			updated_at TEXT NOT NULL
+		);
+		CREATE TABLE task_events (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+			event_kind TEXT NOT NULL,
+			old_value TEXT,
+			new_value TEXT,
+			occurred_at TEXT NOT NULL,
+			local_date TEXT NOT NULL
+		);
+		INSERT INTO workspaces (name, created_at) VALUES ('Inbox', '2026-12-01T10:00:00Z');
+		INSERT INTO workspaces (name, created_at) VALUES ('Work', '2026-12-01T10:00:00Z');
+		INSERT INTO tasks (workspace_id, title, notes, status, priority, created_at, completed_at, completed_date, updated_at)
+		VALUES (2, 'Legacy task', 'kept intact', 'done', 1, '2026-12-01T10:00:00Z', '2026-12-01T11:00:00Z', '2026-12-01', '2026-12-01T11:00:00Z');
+		INSERT INTO task_events (task_id, event_kind, old_value, new_value, occurred_at, local_date)
+		VALUES (1, 'completed', 'in_progress', 'done', '2026-12-01T11:00:00Z', '2026-12-01');
+	`)
+	if err != nil {
+		t.Fatalf("seed legacy schema: %v", err)
+	}
+	_ = raw.Close()
+
+	// Opening with store.Open should migrate seamlessly and preserve all data.
+	s, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("store.Open on legacy db failed: %v", err)
+	}
+	defer s.Close()
+
+	ws, err := s.ListWorkspaces()
+	if err != nil || len(ws) != 2 || ws[1].Color == "" {
+		t.Fatalf("expected 2 migrated workspaces with color, got %+v (err=%v)", ws, err)
+	}
+
+	hist, err := s.GetDayHistory("2026-12-01", 0, true)
+	if err != nil || hist.CompletedCount != 1 || len(hist.Items) != 1 || hist.Items[0].Task.Title != "Legacy task" {
+		t.Fatalf("expected migrated day history, got %+v (err=%v)", hist, err)
 	}
 }

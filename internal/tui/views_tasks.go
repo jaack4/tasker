@@ -10,7 +10,7 @@ import (
 )
 
 func (m *Model) renderHeader() string {
-	brand := appTitleStyle.Render("tasker")
+	brand := appTitleStyle.Render("✦ tasker")
 
 	tasksTab := tabInactiveStyle.Render("Tasks")
 	histTab := tabInactiveStyle.Render("History [H]")

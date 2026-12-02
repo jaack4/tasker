@@ -32,7 +32,7 @@
 
 ## Features
 
-- **Vim-first interactive TUI** — Modal navigation (`j/k`, `h/l`, `gg/G`, `dd`, `/`, `:`, `?`) built with [Bubble Tea](https://github.com/charmbracelet/bubbletea) and [Lip Gloss](https://github.com/charmbracelet/lipgloss), with adaptive colors for both light and dark terminals.
+- **Vim-first interactive TUI** — Modal navigation (`j/k`, `h/l`, `gg/G`, `dd`, `/`, `:`, `?`) built with [Bubble Tea](https://github.com/charmbracelet/bubbletea) and [Lip Gloss](https://github.com/charmbracelet/lipgloss), with 8 built-in adaptive light/dark themes (`T` to live-preview & switch).
 - **Day-by-day history (`H`)** — Browse past days with a horizontal calendar ribbon, jump straight between active days (`p`/`n`), filter by workspace (`w`), and toggle between completed wins and full daily activity (`f`).
 - **Color-coded workspaces** — Group tasks into flat workspaces (`Inbox` + custom folders with selectable accent colors). Deleting a workspace safely moves its tasks to `Inbox` so history is never lost.
 - **Statuses, priorities & durations** — `Todo`, `In Progress`, `Blocked`, `Done`, and `Cancelled`; `P1`–`P4` priorities; multi-line notes; and inline elapsed/completion durations.
@@ -107,7 +107,8 @@ tasker ws rm Labs                # Safely moves tasks back to Inbox
 | `H` | Toggle **Tasks** ↔ **History (Day-by-Day)** view |
 | `i` | Toggle right-hand Details & Timeline pane |
 | `/` | Live search across titles, notes, and workspaces (`Esc` to clear) |
-| `:` | Open command bar (`:add`, `:ws`, `:date YYYY-MM-DD\|3d`, `:today`, `:history`, `:q`) |
+| `:` | Open command bar (`:add`, `:ws`, `:date YYYY-MM-DD\|3d`, `:theme`, `:today`, `:history`, `:q`) |
+| `T` | Open interactive theme picker with live preview |
 | `?` | Toggle keyboard cheat sheet |
 | `q` | Quit |
 
@@ -138,6 +139,15 @@ tasker ws rm Labs                # Safely moves tasks back to Inbox
 | `t` | Jump to Today |
 | `f` / `Tab` | Toggle **Completed only** ↔ **All day activity** |
 | `w` | Cycle workspace filter |
+
+## Themes
+
+`tasker` defaults to a calm **Neutral** palette (quiet monochrome chrome with semantic color accents for statuses, priorities, and workspaces) and ships with 8 built-in adaptive themes:
+
+`neutral` · `amber` · `copper` · `sage` · `glacier` · `rose-pine` · `catppuccin` · `mono`
+
+- Press `T` inside the TUI (or run `:theme`) to live-preview and save a theme.
+- Or override via CLI / environment: `tasker --theme amber` or `TASKER_THEME=sage`.
 
 ## Configuration & Data Storage
 

@@ -43,6 +43,7 @@ const (
 	ModeWorkspaceForm
 	ModeStatusPicker
 	ModeMovePicker
+	ModeThemePicker
 	ModeConfirmDelete
 	ModeHelp
 )
@@ -109,8 +110,9 @@ type Model struct {
 	wsColorIdx  int
 	wsFormFocus int // 0=name, 1=color
 
-	// Status / Move picker
-	pickerIdx int
+	// Status / Move / Theme picker
+	pickerIdx     int
+	prevThemeName string
 
 	// Confirm delete modal
 	deleteKind  string // "task" or "workspace"
@@ -134,7 +136,7 @@ func NewModel(s *store.Store) *Model {
 
 	cmdIn := textinput.New()
 	cmdIn.Prompt = ":"
-	cmdIn.Placeholder = "command (add, ws, date YYYY-MM-DD, history, q)"
+	cmdIn.Placeholder = "command (add, ws, date 3d, theme, history, q)"
 	cmdIn.CharLimit = 200
 
 	titleIn := textinput.New()
@@ -171,12 +173,25 @@ func NewModel(s *store.Store) *Model {
 		nowFn:                time.Now,
 	}
 	m.reloadAll()
+	if savedTheme, err := s.GetSetting("theme"); err == nil && savedTheme != "" {
+		ApplyTheme(savedTheme)
+	}
 	return m
 }
 
 // Run launches the interactive Bubble Tea program.
 func Run(s *store.Store) error {
+	return RunWithTheme(s, "")
+}
+
+// RunWithTheme launches the interactive Bubble Tea program with an optional theme override.
+func RunWithTheme(s *store.Store, themeOverride string) error {
 	m := NewModel(s)
+	if strings.TrimSpace(themeOverride) != "" {
+		if _, ok := ApplyTheme(themeOverride); !ok {
+			return fmt.Errorf("unknown theme %q (valid: %s)", themeOverride, strings.Join(BuiltinThemeNames(), ", "))
+		}
+	}
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	_, err := p.Run()
 	return err
@@ -427,6 +442,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateStatusPicker(msg)
 		case ModeMovePicker:
 			return m.updateMovePicker(msg)
+		case ModeThemePicker:
+			return m.updateThemePicker(msg)
 		case ModeConfirmDelete:
 			return m.updateConfirmDelete(msg)
 		case ModeHelp:
@@ -492,6 +509,9 @@ func (m *Model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "W":
 		m.openWorkspaceForm(nil)
 		return m, textinput.Blink
+	case "T":
+		m.openThemePicker()
+		return m, nil
 	case "g":
 		m.pendingKey = "g"
 		return m, nil
@@ -1160,6 +1180,17 @@ func (m *Model) executeCommand(raw string) (tea.Model, tea.Cmd) {
 		m.view = ViewTasks
 		m.reloadTasks(0)
 		return m, m.setToast("info", "Showing active tasks only")
+	case "theme":
+		if arg == "" {
+			m.openThemePicker()
+			return m, nil
+		}
+		t, ok := ApplyTheme(arg)
+		if !ok {
+			return m, m.setToast("error", "Unknown theme: "+arg+" (try :theme)")
+		}
+		_ = m.store.SetSetting("theme", t.Name)
+		return m, m.setToast("success", "Theme: "+t.Label)
 	default:
 		return m, m.setToast("error", fmt.Sprintf("Unknown command :%s (try :help)", cmdName))
 	}
@@ -1479,6 +1510,49 @@ func (m *Model) updateMovePicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m *Model) openThemePicker() {
+	m.prevThemeName = ActiveTheme().Name
+	m.pickerIdx = 0
+	for i, t := range BuiltinThemes() {
+		if t.Name == m.prevThemeName {
+			m.pickerIdx = i
+			break
+		}
+	}
+	m.mode = ModeThemePicker
+}
+
+func (m *Model) updateThemePicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	themes := BuiltinThemes()
+	if len(themes) == 0 {
+		m.mode = ModeNormal
+		return m, nil
+	}
+	switch msg.String() {
+	case "esc", "q":
+		if m.prevThemeName != "" {
+			ApplyTheme(m.prevThemeName)
+		}
+		m.mode = ModeNormal
+		return m, nil
+	case "j", "down":
+		m.pickerIdx = (m.pickerIdx + 1) % len(themes)
+		ApplyTheme(themes[m.pickerIdx].Name)
+		return m, nil
+	case "k", "up":
+		m.pickerIdx = (m.pickerIdx + len(themes) - 1) % len(themes)
+		ApplyTheme(themes[m.pickerIdx].Name)
+		return m, nil
+	case "enter", " ":
+		chosen := themes[m.pickerIdx]
+		ApplyTheme(chosen.Name)
+		_ = m.store.SetSetting("theme", chosen.Name)
+		m.mode = ModeNormal
+		return m, m.setToast("success", "Theme saved: "+chosen.Label)
+	}
+	return m, nil
+}
+
 func (m *Model) updateConfirmDelete(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "n", "q":
@@ -1527,7 +1601,7 @@ func (m *Model) View() string {
 
 	if m.mode == ModeTaskForm || m.mode == ModeWorkspaceForm ||
 		m.mode == ModeStatusPicker || m.mode == ModeMovePicker ||
-		m.mode == ModeConfirmDelete || m.mode == ModeHelp {
+		m.mode == ModeThemePicker || m.mode == ModeConfirmDelete || m.mode == ModeHelp {
 		return m.renderModalOverlay()
 	}
 

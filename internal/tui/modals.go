@@ -21,6 +21,8 @@ func (m *Model) renderModalOverlay() string {
 		box = m.renderStatusPickerModal()
 	case ModeMovePicker:
 		box = m.renderMovePickerModal()
+	case ModeThemePicker:
+		box = m.renderThemePickerModal()
 	case ModeConfirmDelete:
 		box = m.renderConfirmDeleteModal()
 	case ModeHelp:
@@ -234,6 +236,53 @@ func (m *Model) renderMovePickerModal() string {
 	return modalBoxStyle.Width(boxW).Render(strings.Join(lines, "\n"))
 }
 
+func (m *Model) renderThemePickerModal() string {
+	themes := BuiltinThemes()
+	boxW := min(64, max(48, m.width-8))
+	innerW := boxW - 6
+
+	lines := []string{
+		modalTitleStyle.Render("Choose Theme"),
+	}
+	for i, t := range themes {
+		cursor := "  "
+		if i == m.pickerIdx {
+			cursor = lipgloss.NewStyle().Foreground(colorPrimary).Bold(true).Render("▸ ")
+		}
+
+		var dots []string
+		for _, hex := range t.Swatches {
+			dots = append(dots, lipgloss.NewStyle().Foreground(lipgloss.Color(hex)).Render("●"))
+		}
+		swatchStr := strings.Join(dots, " ")
+
+		nameStr := padRight(t.Label, 13)
+		if i == m.pickerIdx {
+			nameStr = boldStyle.Render(nameStr)
+		} else {
+			nameStr = normalRowStyle.Render(nameStr)
+		}
+
+		descAvail := innerW - 2 - 13 - 2 - lipgloss.Width(swatchStr) - 2
+		descStr := subtleStyle.Render(truncateLine(t.Description, descAvail))
+
+		row := fmt.Sprintf("%s%s  %s  %s", cursor, nameStr, swatchStr, descStr)
+		if i == m.pickerIdx {
+			row = lipgloss.NewStyle().Background(colorFocusBg).Width(innerW).Render(row)
+		}
+		lines = append(lines, row)
+	}
+
+	lines = append(lines, "")
+	lines = append(lines, renderHintPairs([][2]string{
+		{"j/k", "preview"},
+		{"Enter", "save"},
+		{"Esc", "cancel"},
+	}))
+
+	return modalBoxStyle.Width(boxW).Render(strings.Join(lines, "\n"))
+}
+
 func (m *Model) renderConfirmDeleteModal() string {
 	boxW := min(54, max(38, m.width-8))
 
@@ -304,15 +353,16 @@ func (m *Model) renderHelpModal() string {
 		}),
 		section("Search & Commands", [][2]string{
 			{"/  :", "Search / command bar"},
+			{"T", "Switch color theme"},
 			{"q  ?", "Quit / close help"},
 		}),
 	}, "\n"))
 
 	body := lipgloss.JoinHorizontal(lipgloss.Top, leftCol, "  ", rightCol)
 	content := strings.Join([]string{
-		lipgloss.NewStyle().Bold(true).Foreground(colorPrimary).Render("tasker — Vim Keybindings"),
+		lipgloss.NewStyle().Bold(true).Foreground(colorText).Render("✦ tasker — Vim Keybindings"),
 		body,
-		subtleStyle.Render("Commands: :add <title> · :ws <name> · :date YYYY-MM-DD · :today · :q"),
+		subtleStyle.Render("Commands: :add <title> · :ws <name> · :date 3d · :theme · :q"),
 	}, "\n")
 
 	return modalBoxStyle.Padding(0, 2).Width(boxW).Render(content)

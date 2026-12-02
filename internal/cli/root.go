@@ -34,6 +34,7 @@ func DefaultDBPath() (string, error) {
 // NewRootCmd builds the root Cobra command tree.
 func NewRootCmd() *cobra.Command {
 	var dbPath string
+	var themeName string
 
 	openStore := func() (*store.Store, error) {
 		p := dbPath
@@ -60,11 +61,16 @@ or use subcommands for instant CLI task capture and day-by-day history.`,
 				return err
 			}
 			defer s.Close()
-			return tui.Run(s)
+			selectedTheme := strings.TrimSpace(themeName)
+			if selectedTheme == "" {
+				selectedTheme = strings.TrimSpace(os.Getenv("TASKER_THEME"))
+			}
+			return tui.RunWithTheme(s, selectedTheme)
 		},
 	}
 
 	root.PersistentFlags().StringVar(&dbPath, "db", "", "Path to SQLite database (defaults to TASKER_DB or OS data dir)")
+	root.PersistentFlags().StringVar(&themeName, "theme", "", "TUI color theme ("+strings.Join(tui.BuiltinThemeNames(), ", ")+")")
 
 	root.AddCommand(
 		newAddCmd(openStore),

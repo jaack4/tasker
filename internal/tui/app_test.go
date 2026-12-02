@@ -182,6 +182,7 @@ func TestTUIRenderDimensionsFit(t *testing.T) {
 			ModeWorkspaceForm,
 			ModeStatusPicker,
 			ModeMovePicker,
+			ModeThemePicker,
 			ModeConfirmDelete,
 		} {
 			m.mode = mode
@@ -194,5 +195,60 @@ func TestTUIRenderDimensionsFit(t *testing.T) {
 			}
 		}
 		m.mode = ModeNormal
+	}
+}
+
+func TestThemePickerPreviewRevertAndSave(t *testing.T) {
+	ApplyTheme(DefaultThemeName)
+	t.Cleanup(func() { ApplyTheme(DefaultThemeName) })
+
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+
+	m := NewModel(s)
+	if ActiveTheme().Name != DefaultThemeName {
+		t.Fatalf("expected default theme %q, got %q", DefaultThemeName, ActiveTheme().Name)
+	}
+
+	// Open picker with T, move down to preview next theme, then Esc reverts.
+	m.Update(keyMsg("T"))
+	if m.mode != ModeThemePicker {
+		t.Fatalf("expected ModeThemePicker, got %v", m.mode)
+	}
+	m.Update(keyMsg("j"))
+	if ActiveTheme().Name == DefaultThemeName {
+		t.Fatalf("expected live preview to switch theme on j")
+	}
+	m.Update(keyMsg("esc"))
+	if m.mode != ModeNormal || ActiveTheme().Name != DefaultThemeName {
+		t.Fatalf("expected Esc to revert to %q, got %q", DefaultThemeName, ActiveTheme().Name)
+	}
+
+	// Open picker again, pick second theme, Enter saves to DB.
+	m.Update(keyMsg("T"))
+	m.Update(keyMsg("j"))
+	expected := ActiveTheme().Name
+	m.Update(keyMsg("enter"))
+	if m.mode != ModeNormal {
+		t.Fatalf("expected ModeNormal after saving theme, got %v", m.mode)
+	}
+	saved, err := s.GetSetting("theme")
+	if err != nil || saved != expected {
+		t.Fatalf("expected saved theme %q, got %q (err=%v)", expected, saved, err)
+	}
+
+	// Command bar ':theme glacier' applies and persists immediately.
+	m.Update(keyMsg(":"))
+	typeString(m, "theme glacier")
+	m.Update(keyMsg("enter"))
+	if ActiveTheme().Name != "glacier" {
+		t.Fatalf("expected glacier theme, got %q", ActiveTheme().Name)
+	}
+	saved, _ = s.GetSetting("theme")
+	if saved != "glacier" {
+		t.Fatalf("expected persisted glacier theme, got %q", saved)
 	}
 }
