@@ -159,6 +159,10 @@ func (m *Model) renderHistoryListPane(outerW, outerH int) string {
 		lipgloss.NewStyle().Foreground(colorSecondary).Render(fmt.Sprintf("▶ %d started", startCnt)),
 		lipgloss.NewStyle().Foreground(colorPrimary).Render(fmt.Sprintf("+ %d created", createCnt)),
 	}
+	if m.historyData != nil && m.historyData.TrackedSeconds > 0 {
+		focused := time.Duration(m.historyData.TrackedSeconds) * time.Second
+		summaryParts = append(summaryParts, lipgloss.NewStyle().Foreground(colorWarning).Render("◷ "+model.FormatDuration(focused)+" focused"))
+	}
 	if m.stats.TotalDone > 0 {
 		summaryParts = append(summaryParts, mutedStyle.Render(fmt.Sprintf("%d total done all-time", m.stats.TotalDone)))
 	}

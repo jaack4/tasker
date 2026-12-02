@@ -85,6 +85,7 @@ or use subcommands for instant CLI task capture and day-by-day history.`,
 		newRmCmd(openStore),
 		newHistoryCmd(openStore),
 		newWsCmd(openStore),
+		newTimerCmd(openStore),
 	)
 
 	return root

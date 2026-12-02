@@ -336,6 +336,10 @@ func (m *Model) renderHelpModal() string {
 			{"m / dd", "Move ws / delete"},
 			{"c", "Show/hide completed"},
 		}),
+		section("Timer", [][2]string{
+			{"t", "Stopwatch / pause-resume"},
+			{"p", "Pomodoro / pause-resume"},
+		}),
 	}, "\n"))
 
 	rightCol := lipgloss.NewStyle().Width(colW).Render(strings.Join([]string{
@@ -365,7 +369,7 @@ func (m *Model) renderHelpModal() string {
 	content := strings.Join([]string{
 		lipgloss.NewStyle().Bold(true).Foreground(colorText).Render("✦ tasker — Vim Keybindings"),
 		body,
-		subtleStyle.Render("Commands: :add <title> · :ws <name> · :date 3d · :theme · :pro · :q"),
+		subtleStyle.Render("Commands: :add <title> · :ws <name> · :pomo 50/10 · :timer stop · :pro · :q"),
 	}, "\n")
 
 	return modalBoxStyle.Padding(0, 2).Width(boxW).Render(content)

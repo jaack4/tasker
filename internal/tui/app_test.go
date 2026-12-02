@@ -147,8 +147,11 @@ func TestTUIRenderDimensionsFit(t *testing.T) {
 	t1, _ := s.CreateTask(work.ID, "Refactor authentication middleware", "Check JWT refresh edge cases", model.PriorityUrgent, model.StatusInProgress)
 	_, _ = s.CreateTask(work.ID, "Write integration tests", "", model.PriorityHigh, model.StatusTodo)
 	t3, _ := s.CreateTask(0, "Ship v1 release", "", model.PriorityMedium, model.StatusDone)
-	_ = t1
 	_ = t3
+	// Render with an active timer so the header timer segment is exercised too.
+	if _, err := s.StartTimer(t1.ID, model.TimerPomodoro, model.PomodoroConfig{}); err != nil {
+		t.Fatalf("start timer: %v", err)
+	}
 
 	m := NewModel(s)
 
@@ -165,6 +168,12 @@ func TestTUIRenderDimensionsFit(t *testing.T) {
 		out := m.View()
 		if gotH := lipgloss.Height(out); gotH > h {
 			t.Errorf("Tasks view at %dx%d overflowed height: got %d", w, h, gotH)
+		}
+		if gotW := lipgloss.Width(out); gotW > w {
+			t.Errorf("Tasks view at %dx%d overflowed width: got %d", w, h, gotW)
+		}
+		if !strings.Contains(out, "Focus 1/4") && !strings.Contains(out, "◉") {
+			t.Errorf("Tasks view at %dx%d missing timer", w, h)
 		}
 
 		// History view
@@ -514,5 +523,138 @@ func TestProModeHidesKeyHints(t *testing.T) {
 	m.executeCommand("pro off")
 	if m.proMode {
 		t.Fatalf("expected proMode=false after :pro off")
+	}
+}
+
+func TestTUITimerAndPomodoro(t *testing.T) {
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+
+	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.Local)
+	clock := func() time.Time { return now }
+	s.SetClock(clock)
+	if _, err := s.CreateTask(0, "Write proposal", "", model.PriorityHigh, model.StatusTodo); err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	m := NewModel(s)
+	m.nowFn = clock
+	var notified []string
+	m.notifyFn = func(title, body string) { notified = append(notified, title) }
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 34})
+	tick := func() {
+		_, cmd := m.Update(timerTickMsg{gen: m.timerTickGen})
+		runImmediateCmds(cmd)
+	}
+
+	// t starts a stopwatch; the task becomes In Progress and the header shows the clock.
+	m.Update(keyMsg("t"))
+	if m.timer == nil || m.timer.Mode != model.TimerStopwatch || !m.timer.Running {
+		t.Fatalf("expected running stopwatch, got %+v", m.timer)
+	}
+	if m.tasks[0].Status != model.StatusInProgress {
+		t.Fatalf("expected In Progress, got %s", m.tasks[0].Status)
+	}
+	now = now.Add(12*time.Minute + 34*time.Second)
+	tick()
+	if view := m.View(); !strings.Contains(view, "12:34") || !strings.Contains(view, "Tracking") {
+		t.Fatalf("expected live timer in header")
+	}
+
+	// t and p on the timed task both pause and resume (never stop). The list clock
+	// and the details "Tracked" total stay equal throughout, including while paused.
+	rowClock := func() string { return m.timer.Clock(m.nowFn()) }
+	tracked := func() string { return model.FormatClock(m.trackedWithLive(&m.tasks[0])) }
+	for _, key := range []string{"t", "p"} {
+		m.Update(keyMsg(key))
+		if m.timer == nil || m.timer.Running {
+			t.Fatalf("%s: expected paused timer, got %+v", key, m.timer)
+		}
+		now = now.Add(10 * time.Minute) // paused time must not count
+		tick()
+		if rowClock() != "12:34" || tracked() != "12:34" {
+			t.Fatalf("%s: paused clock %s / tracked %s, want 12:34", key, rowClock(), tracked())
+		}
+		m.Update(keyMsg(key))
+		if m.timer == nil || !m.timer.Running {
+			t.Fatalf("%s: expected resumed timer", key)
+		}
+	}
+	now = now.Add(time.Minute)
+	tick()
+	if rowClock() != "13:34" || tracked() != "13:34" {
+		t.Fatalf("resumed clock %s / tracked %s, want 13:34", rowClock(), tracked())
+	}
+
+	// :timer stop ends it and logs the time; the row then shows the logged total.
+	m.Update(keyMsg(":"))
+	typeString(m, "timer stop")
+	m.Update(keyMsg("enter"))
+	if m.timer != nil {
+		t.Fatalf("expected timer stopped, got %+v", m.timer)
+	}
+	if got := m.tasks[0].Tracked(); got != 13*time.Minute+34*time.Second {
+		t.Fatalf("tracked = %v", got)
+	}
+	if view := m.View(); !strings.Contains(view, "◷ 13m") {
+		t.Fatalf("expected stopped task row to show its tracked total")
+	}
+
+	// Restarting continues from the task's total instead of 00:00.
+	m.Update(keyMsg("t"))
+	if got := m.timer.Clock(m.nowFn()); got != "13:34" {
+		t.Fatalf("restarted stopwatch clock = %s, want 13:34", got)
+	}
+	m.Update(keyMsg(":"))
+	typeString(m, "timer stop")
+	m.Update(keyMsg("enter"))
+
+	// :pomo 1/1 starts a short pomodoro; ticking past the focus session notifies.
+	m.Update(keyMsg(":"))
+	typeString(m, "pomo 1/1")
+	m.Update(keyMsg("enter"))
+	if m.timer == nil || m.timer.Mode != model.TimerPomodoro || m.timer.Config.Focus != time.Minute {
+		t.Fatalf("expected 1m pomodoro, got %+v", m.timer)
+	}
+	now = now.Add(61 * time.Second)
+	tick()
+	if m.timer.Phase != model.PhaseShortBreak {
+		t.Fatalf("expected short break, got %s", m.timer.Phase)
+	}
+	now = now.Add(61 * time.Second)
+	tick()
+	if !m.timer.Waiting() {
+		t.Fatalf("expected waiting after break, got %+v", m.timer)
+	}
+	if len(notified) != 2 || notified[0] != "Pomodoro 1 done" || notified[1] != "Break over" {
+		t.Fatalf("unexpected notifications: %v", notified)
+	}
+
+	// x completes the task, which also stops its timer.
+	m.Update(keyMsg("x"))
+	if m.timer != nil {
+		t.Fatalf("expected completing the task to stop its timer, got %+v", m.timer)
+	}
+}
+
+// runImmediateCmds executes a command tree so side effects like notifications
+// fire, abandoning delayed commands (tea.Tick) instead of waiting on them.
+func runImmediateCmds(cmd tea.Cmd) {
+	if cmd == nil {
+		return
+	}
+	done := make(chan tea.Msg, 1)
+	go func() { done <- cmd() }()
+	select {
+	case msg := <-done:
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, c := range batch {
+				runImmediateCmds(c)
+			}
+		}
+	case <-time.After(20 * time.Millisecond):
 	}
 }

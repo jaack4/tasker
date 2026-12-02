@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/jaack4/tasker/internal/model"
+	"github.com/jaack4/tasker/internal/notify"
 	"github.com/jaack4/tasker/internal/store"
 )
 
@@ -90,6 +91,12 @@ type Model struct {
 	// Header summary stats
 	stats store.Stats
 
+	// Active task timer (persisted in the store; nil when none is running)
+	timer         *model.Timer
+	timerTickGen  int
+	notifyEnabled bool
+	notifyFn      func(title, body string)
+
 	// Vim chord state ("g" for gg, "d" for dd)
 	pendingKey string
 
@@ -139,7 +146,7 @@ func NewModel(s *store.Store) *Model {
 
 	cmdIn := textinput.New()
 	cmdIn.Prompt = ":"
-	cmdIn.Placeholder = "command (add, ws, date 3d, theme, history, q)"
+	cmdIn.Placeholder = "command (add, ws, pomo 50/10, timer stop, date 3d, theme, q)"
 	cmdIn.CharLimit = 200
 
 	titleIn := textinput.New()
@@ -174,6 +181,8 @@ func NewModel(s *store.Store) *Model {
 		notesInput:           notesIn,
 		wsNameInput:          wsNameIn,
 		nowFn:                time.Now,
+		notifyEnabled:        true,
+		notifyFn:             notify.Send,
 	}
 	m.reloadAll()
 	if savedTheme, err := s.GetSetting("theme"); err == nil && savedTheme != "" {
@@ -187,6 +196,9 @@ func NewModel(s *store.Store) *Model {
 	}
 	if v, err := s.GetSetting("pro_mode"); err == nil && v == "1" {
 		m.proMode = true
+	}
+	if v, err := s.GetSetting("timer_notify"); err == nil && v == "0" {
+		m.notifyEnabled = false
 	}
 	return m
 }
@@ -210,7 +222,7 @@ func RunWithTheme(s *store.Store, themeOverride string) error {
 }
 
 func (m *Model) Init() tea.Cmd {
-	return nil
+	return m.scheduleTimerTick()
 }
 
 func localMidnight(t time.Time) time.Time {
@@ -262,6 +274,13 @@ func (m *Model) reloadAll() {
 		if m.wsIndex > len(m.workspaces) {
 			m.wsIndex = len(m.workspaces)
 		}
+	}
+	// Sync the timer first: reading it logs any focus time that elapsed, which the
+	// task totals below should include. Pick up a timer that was started, stopped,
+	// or switched (e.g. finishing a task stops its timer); phase changes are left
+	// to syncTimer so it can notify.
+	if t, err := m.store.GetTimer(); err == nil && (t == nil || m.timer == nil || t.TaskID != m.timer.TaskID) {
+		m.timer = t
 	}
 	m.reloadTasks(0)
 	m.reloadHistory()
@@ -436,6 +455,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.toast = ""
 		}
 		return m, nil
+
+	case timerTickMsg:
+		return m.handleTimerTick(msg)
 
 	case tea.KeyMsg:
 		if msg.String() == "ctrl+c" {
@@ -631,6 +653,10 @@ func (m *Model) updateTasksNormal(k string) (tea.Model, tea.Cmd) {
 		return m.actionToggleDoneSelected()
 	case "b":
 		return m.actionToggleBlockedSelected()
+	case "t":
+		return m.actionTimerToggle()
+	case "p":
+		return m.actionPomodoro()
 	case "S":
 		if t := m.selectedTask(); t != nil {
 			m.mode = ModeStatusPicker
@@ -1230,6 +1256,21 @@ func (m *Model) executeCommand(raw string) (tea.Model, tea.Cmd) {
 			return m.setProMode(false)
 		default:
 			return m, m.setToast("error", "Usage: :pro [on|off]")
+		}
+	case "timer", "tm":
+		return m.executeTimerCommand(arg)
+	case "pomo", "pomodoro":
+		return m.executePomoCommand(arg)
+	case "notify":
+		switch strings.ToLower(arg) {
+		case "":
+			return m.setNotifyEnabled(!m.notifyEnabled)
+		case "on", "1", "true":
+			return m.setNotifyEnabled(true)
+		case "off", "0", "false":
+			return m.setNotifyEnabled(false)
+		default:
+			return m, m.setToast("error", "Usage: :notify [on|off]")
 		}
 	case "ws-left":
 		return m.setWorkspaceBadgeLeft(true)

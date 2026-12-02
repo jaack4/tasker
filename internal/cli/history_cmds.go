@@ -111,6 +111,9 @@ func printDayHistory(cmd *cobra.Command, d time.Time, hist *model.DayHistory, co
 		cliSky.Render(fmt.Sprintf("▶ %d started", hist.StartedCount)),
 		cliMuted.Render(fmt.Sprintf("+ %d created", hist.CreatedCount)),
 	)
+	if hist.TrackedSeconds > 0 {
+		summary += "  ·  " + cliWarn.Render("◷ "+model.FormatDuration(time.Duration(hist.TrackedSeconds)*time.Second)+" focused")
+	}
 	fmt.Fprintf(out, "%s   %s\n", header, summary)
 
 	if len(hist.Items) == 0 {

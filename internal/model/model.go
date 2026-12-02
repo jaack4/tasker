@@ -174,18 +174,25 @@ type Workspace struct {
 
 // Task represents a single todo item.
 type Task struct {
-	ID            int64      `json:"id"`
-	WorkspaceID   int64      `json:"workspace_id"`
-	WorkspaceName string     `json:"workspace_name"`
-	WorkspaceColor string    `json:"workspace_color,omitempty"`
-	Title         string     `json:"title"`
-	Notes         string     `json:"notes"`
-	Status        Status     `json:"status"`
-	Priority      Priority   `json:"priority"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
-	StartedAt     *time.Time `json:"started_at,omitempty"`
-	CompletedAt   *time.Time `json:"completed_at,omitempty"`
+	ID             int64      `json:"id"`
+	WorkspaceID    int64      `json:"workspace_id"`
+	WorkspaceName  string     `json:"workspace_name"`
+	WorkspaceColor string     `json:"workspace_color,omitempty"`
+	Title          string     `json:"title"`
+	Notes          string     `json:"notes"`
+	Status         Status     `json:"status"`
+	Priority       Priority   `json:"priority"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+	StartedAt      *time.Time `json:"started_at,omitempty"`
+	CompletedAt    *time.Time `json:"completed_at,omitempty"`
+	// TrackedSeconds is the total focus time logged against the task by its timer.
+	TrackedSeconds int64 `json:"tracked_seconds,omitempty"`
+}
+
+// Tracked returns the logged timer total as a duration.
+func (t Task) Tracked() time.Duration {
+	return time.Duration(t.TrackedSeconds) * time.Second
 }
 
 // EventType identifies an entry in the append-only task history log.
@@ -284,6 +291,7 @@ type DayHistory struct {
 	CompletedCount int               `json:"completed_count"`
 	StartedCount   int               `json:"started_count"`
 	CreatedCount   int               `json:"created_count"`
+	TrackedSeconds int64             `json:"tracked_seconds,omitempty"`
 	Items          []DayActivityItem `json:"items"`
 }
 

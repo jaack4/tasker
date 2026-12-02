@@ -105,3 +105,51 @@ func TestCLIEditAndRemoveFromHistory(t *testing.T) {
 		t.Fatalf("expected only the kept task in history, got %+v", hist)
 	}
 }
+
+func TestCLITimer(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "tasker.db")
+	runCLI(t, dbPath, "add", "Deep work")
+
+	if out := runCLI(t, dbPath, "timer", "status", "--short"); strings.TrimSpace(out) != "" {
+		t.Fatalf("expected empty short status when idle, got %q", out)
+	}
+
+	out := runCLI(t, dbPath, "timer", "start", "1", "--pomo", "--focus", "50", "--break", "10m")
+	if !strings.Contains(out, "Timer started") || !strings.Contains(out, "Focus 1/4") {
+		t.Fatalf("unexpected start output: %q", out)
+	}
+
+	var st timerJSON
+	if err := json.Unmarshal([]byte(runCLI(t, dbPath, "timer", "status", "--json")), &st); err != nil {
+		t.Fatalf("unmarshal status: %v", err)
+	}
+	if !st.Active || st.TaskID != 1 || st.Mode != model.TimerPomodoro || st.State != "running" || st.RemainingSeconds > 50*60 || st.RemainingSeconds < 49*60 {
+		t.Fatalf("unexpected status: %+v", st)
+	}
+	if short := runCLI(t, dbPath, "timer", "status", "--short"); !strings.Contains(short, "Deep work") {
+		t.Fatalf("expected task title in short status, got %q", short)
+	}
+
+	// Starting a timer moves the task to In Progress.
+	if show := runCLI(t, dbPath, "show", "1"); !strings.Contains(show, "In Progress") || !strings.Contains(show, "Tracked:") {
+		t.Fatalf("expected in-progress task with timer in show, got:\n%s", show)
+	}
+
+	if out := runCLI(t, dbPath, "timer", "pause"); !strings.Contains(out, "Paused") {
+		t.Fatalf("expected paused, got %q", out)
+	}
+	if out := runCLI(t, dbPath, "timer", "resume"); !strings.Contains(out, "Focus") {
+		t.Fatalf("expected resumed focus, got %q", out)
+	}
+	if out := runCLI(t, dbPath, "timer", "stop", "--done"); !strings.Contains(out, "Stopped timer") || !strings.Contains(out, "Done") {
+		t.Fatalf("expected stop + done, got %q", out)
+	}
+	if out := runCLI(t, dbPath, "timer", "status"); !strings.Contains(out, "No timer running") {
+		t.Fatalf("expected idle status, got %q", out)
+	}
+
+	out = runCLI(t, dbPath, "timer", "config", "--focus", "45", "--every", "3")
+	if !strings.Contains(out, "45m") || !strings.Contains(out, "every 3") {
+		t.Fatalf("unexpected config output: %q", out)
+	}
+}

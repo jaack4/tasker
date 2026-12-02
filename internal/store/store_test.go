@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -334,5 +335,141 @@ func TestMigrateLegacySchema(t *testing.T) {
 	hist, err := s.GetDayHistory("2026-12-01", 0, true)
 	if err != nil || hist.CompletedCount != 1 || len(hist.Items) != 1 || hist.Items[0].Task.Title != "Legacy task" {
 		t.Fatalf("expected migrated day history, got %+v (err=%v)", hist, err)
+	}
+}
+
+func TestTimerPersistsAndLogsFocusTime(t *testing.T) {
+	s := openTestStore(t)
+	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.Local)
+	s.SetClock(func() time.Time { return now })
+
+	task, err := s.CreateTask(0, "Write report", "", model.PriorityHigh, model.StatusTodo)
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	// Starting a timer moves the task to In Progress.
+	if _, err := s.StartTimer(task.ID, model.TimerPomodoro, model.PomodoroConfig{Focus: 25 * time.Minute, ShortBreak: 5 * time.Minute}); err != nil {
+		t.Fatalf("start timer: %v", err)
+	}
+	got, _ := s.GetTask(task.ID)
+	if got.Status != model.StatusInProgress {
+		t.Fatalf("expected In Progress after starting timer, got %s", got.Status)
+	}
+
+	// Nobody looks for an hour: reading the timer catches up and logs exactly one focus session.
+	now = now.Add(time.Hour)
+	tm, err := s.GetTimer()
+	if err != nil || tm == nil {
+		t.Fatalf("get timer: %v %+v", err, tm)
+	}
+	if !tm.Waiting() || tm.Pomodoros != 1 {
+		t.Fatalf("expected waiting after one pomodoro, got %+v", tm)
+	}
+	got, _ = s.GetTask(task.ID)
+	if got.Tracked() != 25*time.Minute {
+		t.Fatalf("expected 25m tracked, got %v", got.Tracked())
+	}
+	// Re-reading is idempotent.
+	if _, err := s.GetTimer(); err != nil {
+		t.Fatalf("get timer: %v", err)
+	}
+	got, _ = s.GetTask(task.ID)
+	if got.Tracked() != 25*time.Minute {
+		t.Fatalf("re-read double-logged time: %v", got.Tracked())
+	}
+
+	// Resume, work 10m, pause, sit 30m, stop: only the 10m counts.
+	if _, err := s.ResumeTimer(); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	now = now.Add(10 * time.Minute)
+	if _, err := s.PauseTimer(); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	now = now.Add(30 * time.Minute)
+	stopped, err := s.StopTimer()
+	if err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if session, _ := s.TrackedSince(task.ID, stopped.StartedAt); session != 35*time.Minute {
+		t.Fatalf("session tracked = %v, want 35m", session)
+	}
+	if tm, _ := s.GetTimer(); tm != nil {
+		t.Fatalf("expected no timer after stop, got %+v", tm)
+	}
+	if _, err := s.StopTimer(); !errors.Is(err, ErrNoTimer) {
+		t.Fatalf("expected ErrNoTimer, got %v", err)
+	}
+
+	today := now.Format("2006-01-02")
+	hist, err := s.GetDayHistory(today, 0, false)
+	if err != nil {
+		t.Fatalf("day history: %v", err)
+	}
+	if hist.TrackedSeconds != int64((35 * time.Minute).Seconds()) {
+		t.Fatalf("day focused seconds = %d", hist.TrackedSeconds)
+	}
+}
+
+func TestTimerSwitchCompleteAndDelete(t *testing.T) {
+	s := openTestStore(t)
+	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.Local)
+	s.SetClock(func() time.Time { return now })
+
+	a, _ := s.CreateTask(0, "Task A", "", model.PriorityMedium, model.StatusTodo)
+	b, _ := s.CreateTask(0, "Task B", "", model.PriorityMedium, model.StatusTodo)
+
+	if _, err := s.StartTimer(a.ID, model.TimerStopwatch, model.PomodoroConfig{}); err != nil {
+		t.Fatalf("start A: %v", err)
+	}
+	now = now.Add(15 * time.Minute)
+	// Switching to B logs A's time.
+	if _, err := s.StartTimer(b.ID, model.TimerStopwatch, model.PomodoroConfig{}); err != nil {
+		t.Fatalf("start B: %v", err)
+	}
+	if got, _ := s.GetTask(a.ID); got.Tracked() != 15*time.Minute {
+		t.Fatalf("A tracked = %v, want 15m", got.Tracked())
+	}
+
+	// Completing B stops its timer and logs its time.
+	now = now.Add(20 * time.Minute)
+	if _, err := s.SetTaskStatus(b.ID, model.StatusDone); err != nil {
+		t.Fatalf("done B: %v", err)
+	}
+	if tm, _ := s.GetTimer(); tm != nil {
+		t.Fatalf("expected timer stopped when task completed, got %+v", tm)
+	}
+	if got, _ := s.GetTask(b.ID); got.Tracked() != 20*time.Minute {
+		t.Fatalf("B tracked = %v, want 20m", got.Tracked())
+	}
+
+	// Deleting a timed task removes its timer.
+	if _, err := s.StartTimer(a.ID, model.TimerStopwatch, model.PomodoroConfig{}); err != nil {
+		t.Fatalf("restart A: %v", err)
+	}
+	if err := s.DeleteTask(a.ID); err != nil {
+		t.Fatalf("delete A: %v", err)
+	}
+	if tm, err := s.GetTimer(); err != nil || tm != nil {
+		t.Fatalf("expected timer gone with its task, got %+v (%v)", tm, err)
+	}
+}
+
+func TestPomodoroConfigRoundTrip(t *testing.T) {
+	s := openTestStore(t)
+	cfg, err := s.PomodoroConfig()
+	if err != nil {
+		t.Fatalf("config: %v", err)
+	}
+	if cfg != model.DefaultPomodoroConfig() {
+		t.Fatalf("expected defaults, got %+v", cfg)
+	}
+	want := model.PomodoroConfig{Focus: 50 * time.Minute, ShortBreak: 10 * time.Minute, LongBreak: 30 * time.Minute, LongEvery: 3}
+	if err := s.SetPomodoroConfig(want); err != nil {
+		t.Fatalf("set config: %v", err)
+	}
+	if got, _ := s.PomodoroConfig(); got != want {
+		t.Fatalf("config = %+v, want %+v", got, want)
 	}
 }

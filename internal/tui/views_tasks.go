@@ -37,6 +37,13 @@ func (m *Model) renderHeader() string {
 		statParts = append(statParts, lipgloss.NewStyle().Foreground(colorWarning).Bold(true).Render(fmt.Sprintf("★ %dd streak", m.stats.StreakDays)))
 	}
 	right := strings.Join(statParts, subtleStyle.Render(" · "))
+	if m.timer != nil {
+		sep := subtleStyle.Render("  │  ")
+		avail := m.width - lipgloss.Width(left) - lipgloss.Width(right) - lipgloss.Width(sep) - 4
+		if seg := m.renderHeaderTimer(avail); seg != "" {
+			right = seg + sep + right
+		}
+	}
 
 	gap := m.width - lipgloss.Width(left) - lipgloss.Width(right) - 2
 	if gap < 1 {
@@ -112,6 +119,8 @@ func (m *Model) renderFooter() string {
 			{"dd", "delete"},
 			{"s", "start"},
 			{"x", "done"},
+			{"t", "timer"},
+			{"p", "pomo"},
 			{"1-4", "prio"},
 			{"S", "status"},
 			{"m", "move"},
@@ -338,7 +347,12 @@ func (m *Model) renderTaskRow(t model.Task, selected bool, showWsPill bool, cont
 	if showWsPill && !m.workspaceBadgeLeft {
 		rightParts = append(rightParts, renderWorkspaceBadge(t.WorkspaceName, t.WorkspaceColor))
 	}
-	if t.Status == model.StatusInProgress && t.StartedAt != nil {
+	if m.timedTask(t.ID) {
+		rightParts = append(rightParts, m.renderTimerClock(m.timer))
+	} else if t.TrackedSeconds > 0 && t.Status != model.StatusDone && t.Status != model.StatusCancelled {
+		// Show logged focus time rather than wall time since start, so it matches "Tracked".
+		rightParts = append(rightParts, mutedStyle.Render("◷ "+model.FormatDuration(t.Tracked())))
+	} else if t.Status == model.StatusInProgress && t.StartedAt != nil {
 		rightParts = append(rightParts, lipgloss.NewStyle().Foreground(colorSecondary).Render(model.FormatDuration(now.Sub(*t.StartedAt))))
 	} else if t.Status == model.StatusDone && t.CompletedAt != nil {
 		rightParts = append(rightParts, subtleStyle.Render(model.FormatRelativeTime(*t.CompletedAt, now)))
@@ -420,6 +434,12 @@ func (m *Model) renderTaskDetailPane(outerW, outerH int, t *model.Task, events [
 				compStr += " (" + model.FormatDuration(t.CompletedAt.Sub(*t.StartedAt)) + ")"
 			}
 			lines = append(lines, fmt.Sprintf("%s  %s", mutedStyle.Render("Completed"), lipgloss.NewStyle().Foreground(colorSuccess).Render(compStr)))
+		}
+		if m.timedTask(t.ID) {
+			lines = append(lines, fmt.Sprintf("%s  %s %s", mutedStyle.Render("Timer    "), m.renderTimerClock(m.timer), mutedStyle.Render(m.timer.StatusLabel())))
+		}
+		if tracked := m.trackedWithLive(t); tracked > 0 {
+			lines = append(lines, fmt.Sprintf("%s  %s", mutedStyle.Render("Tracked  "), normalRowStyle.Render(model.FormatDuration(tracked))))
 		}
 
 		// Notes section

@@ -149,6 +149,32 @@ CREATE TABLE IF NOT EXISTS settings (
 	key TEXT PRIMARY KEY,
 	value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS time_entries (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+	mode TEXT NOT NULL,
+	started_at TEXT NOT NULL,
+	ended_at TEXT NOT NULL,
+	seconds INTEGER NOT NULL,
+	local_date TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS active_timer (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+	mode TEXT NOT NULL,
+	phase TEXT NOT NULL,
+	running INTEGER NOT NULL,
+	started_at TEXT NOT NULL,
+	segment_start TEXT NOT NULL,
+	accumulated_ms INTEGER NOT NULL DEFAULT 0,
+	pomodoros INTEGER NOT NULL DEFAULT 0,
+	focus_sec INTEGER NOT NULL,
+	short_break_sec INTEGER NOT NULL,
+	long_break_sec INTEGER NOT NULL,
+	long_every INTEGER NOT NULL
+);
 `
 	if _, err := s.db.Exec(schemaTables); err != nil {
 		return fmt.Errorf("init schema: %w", err)
@@ -165,6 +191,8 @@ CREATE INDEX IF NOT EXISTS idx_tasks_completed_date ON tasks(completed_date);
 CREATE INDEX IF NOT EXISTS idx_events_local_date ON task_events(local_date);
 CREATE INDEX IF NOT EXISTS idx_events_task_id ON task_events(task_id);
 CREATE INDEX IF NOT EXISTS idx_events_date_type ON task_events(local_date, event_type);
+CREATE INDEX IF NOT EXISTS idx_time_entries_task ON time_entries(task_id);
+CREATE INDEX IF NOT EXISTS idx_time_entries_date ON time_entries(local_date);
 `
 	if _, err := s.db.Exec(schemaIndexes); err != nil {
 		return fmt.Errorf("init indexes: %w", err)
@@ -675,6 +703,7 @@ func scanTask(scanner interface{ Scan(...any) error }) (model.Task, error) {
 		&updatedRaw,
 		&startedRaw,
 		&completedRaw,
+		&t.TrackedSeconds,
 	)
 	if err != nil {
 		return model.Task{}, err
@@ -694,6 +723,9 @@ func scanTask(scanner interface{ Scan(...any) error }) (model.Task, error) {
 	return t, nil
 }
 
+// trackedSecondsSQL sums logged timer time for the task aliased as t.
+const trackedSecondsSQL = `(SELECT COALESCE(SUM(te.seconds), 0) FROM time_entries te WHERE te.task_id = t.id)`
+
 const taskSelectSQL = `
 SELECT
 	t.id,
@@ -707,7 +739,8 @@ SELECT
 	t.created_at,
 	t.updated_at,
 	t.started_at,
-	t.completed_at
+	t.completed_at,
+	` + trackedSecondsSQL + `
 FROM tasks t
 JOIN workspaces w ON w.id = t.workspace_id
 `
@@ -812,6 +845,14 @@ func (s *Store) UpdateTask(id int64, title, notes string, workspaceID int64, pri
 	}
 	if status == "" {
 		status = existing.Status
+	}
+
+	// A finished task should not keep accruing time: stop its timer (logging the
+	// final stretch) before opening the transaction, since the store uses a single connection.
+	if status != existing.Status && (status == model.StatusDone || status == model.StatusCancelled) {
+		if err := s.stopTimerForTask(id); err != nil {
+			return nil, err
+		}
 	}
 
 	var newWorkspaceName string
@@ -990,7 +1031,7 @@ func (s *Store) GetDayHistory(localDate string, workspaceID int64, completedOnly
 SELECT
 	e.id, e.task_id, e.event_type, e.from_value, e.to_value, e.occurred_at, e.local_date,
 	t.id, t.workspace_id, w.name, w.color, t.title, t.notes, t.status, t.priority,
-	t.created_at, t.updated_at, t.started_at, t.completed_at
+	t.created_at, t.updated_at, t.started_at, t.completed_at, ` + trackedSecondsSQL + `
 FROM task_events e
 JOIN tasks t ON t.id = e.task_id
 JOIN workspaces w ON w.id = t.workspace_id
@@ -1024,7 +1065,7 @@ WHERE e.local_date = ?
 		if err := rows.Scan(
 			&e.ID, &e.TaskID, &evType, &e.FromValue, &e.ToValue, &evOccurredRaw, &e.LocalDate,
 			&t.ID, &t.WorkspaceID, &t.WorkspaceName, &t.WorkspaceColor, &t.Title, &t.Notes,
-			&statusRaw, &prioRaw, &createdRaw, &updatedRaw, &startedRaw, &completedRaw,
+			&statusRaw, &prioRaw, &createdRaw, &updatedRaw, &startedRaw, &completedRaw, &t.TrackedSeconds,
 		); err != nil {
 			return nil, fmt.Errorf("scan day history: %w", err)
 		}
@@ -1069,6 +1110,9 @@ WHERE e.local_date = ?
 	}
 
 	hist := &model.DayHistory{Date: localDate}
+	if secs, err := s.TrackedOnDate(localDate, workspaceID); err == nil {
+		hist.TrackedSeconds = secs
+	}
 	for _, tid := range order {
 		item := byTask[tid]
 		if item.CompletedOn {

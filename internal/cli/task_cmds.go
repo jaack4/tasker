@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
@@ -270,6 +271,16 @@ func newShowCmd(openStore func() (*store.Store, error)) *cobra.Command {
 			}
 			if t.CompletedAt != nil {
 				fmt.Fprintf(out, "  Completed: %s\n", cliSuccess.Render(t.CompletedAt.Local().Format("Mon, Jan 2, 2006 15:04")))
+			}
+			tracked := t.Tracked()
+			timerNote := ""
+			if timer, err := s.GetTimer(); err == nil && timer != nil && timer.TaskID == t.ID {
+				now := time.Now()
+				tracked += timer.LiveSegment(now)
+				timerNote = "  " + cliSky.Render(timerIcon(timer)+" "+timer.Clock(now)+" "+timer.StatusLabel())
+			}
+			if tracked > 0 || timerNote != "" {
+				fmt.Fprintf(out, "  Tracked:   %s%s\n", model.FormatDuration(tracked), timerNote)
 			}
 			if strings.TrimSpace(t.Notes) != "" {
 				fmt.Fprintf(out, "\n%s\n%s\n", cliPrimary.Render("Notes:"), t.Notes)
