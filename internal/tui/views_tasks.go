@@ -13,7 +13,11 @@ func (m *Model) renderHeader() string {
 	brand := appTitleStyle.Render("✦ tasker")
 
 	tasksTab := tabInactiveStyle.Render("Tasks")
-	histTab := tabInactiveStyle.Render("History [H]")
+	histLabel := "History [H]"
+	if m.proMode {
+		histLabel = "History"
+	}
+	histTab := tabInactiveStyle.Render(histLabel)
 	if m.view == ViewTasks {
 		tasksTab = tabActiveStyle.Render("Tasks")
 	} else {
@@ -74,6 +78,9 @@ func (m *Model) renderFooter() string {
 		default:
 			left = toastInfoStyle.Render(m.toast)
 		}
+	} else if m.proMode {
+		// Pro mode: no key hints; the bar only carries toasts and chords.
+		left = ""
 	} else if m.view == ViewHistory {
 		left = renderHintPairs([][2]string{
 			{"h/l", "day"},
@@ -199,7 +206,7 @@ func (m *Model) renderSidebarPane(outerW, outerH int) string {
 	for len(lines) < innerH-1 {
 		lines = append(lines, "")
 	}
-	if len(lines) < innerH {
+	if len(lines) < innerH && !m.proMode {
 		lines = append(lines, subtleStyle.Render("W new workspace"))
 	}
 	if len(lines) > innerH {
@@ -262,7 +269,10 @@ func (m *Model) renderTaskListPane(outerW, outerH int) string {
 		badges = append(badges, lipgloss.NewStyle().Foreground(colorPrimary).Bold(true).Render("/"+m.searchQuery))
 	}
 	headerLeft := titlePart + " " + strings.Join(badges, " ")
-	headerRight := subtleStyle.Render("a:add  x:done")
+	headerRight := ""
+	if !m.proMode {
+		headerRight = subtleStyle.Render("a:add  x:done")
+	}
 	gap := contentW - lipgloss.Width(headerLeft) - lipgloss.Width(headerRight)
 	headerLine := headerLeft
 	if gap >= 2 {
@@ -282,10 +292,14 @@ func (m *Model) renderTaskListPane(outerW, outerH int) string {
 		lines = append(lines, "")
 		if m.searchQuery != "" {
 			lines = append(lines, mutedStyle.Render(fmt.Sprintf("  No tasks matching %q", m.searchQuery)))
-			lines = append(lines, subtleStyle.Render("  Press Esc to clear search"))
+			if !m.proMode {
+				lines = append(lines, subtleStyle.Render("  Press Esc to clear search"))
+			}
 		} else {
 			lines = append(lines, mutedStyle.Render("  All clear here!"))
-			lines = append(lines, subtleStyle.Render("  Press a to add a task, or H to look back at History"))
+			if !m.proMode {
+				lines = append(lines, subtleStyle.Render("  Press a to add a task, or H to look back at History"))
+			}
 		}
 	} else {
 		end := min(len(m.tasks), m.taskScroll+listH)
@@ -416,7 +430,11 @@ func (m *Model) renderTaskDetailPane(outerW, outerH int, t *model.Task, events [
 			noteLines := strings.Split(wrappedNotes, "\n")
 			maxNotes := max(2, innerH/3)
 			if len(noteLines) > maxNotes {
-				noteLines = append(noteLines[:maxNotes-1], subtleStyle.Render("… (press e to edit)"))
+				more := "… (press e to edit)"
+				if m.proMode {
+					more = "…"
+				}
+				noteLines = append(noteLines[:maxNotes-1], subtleStyle.Render(more))
 			}
 			lines = append(lines, noteLines...)
 		}

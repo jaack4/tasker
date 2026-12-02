@@ -178,10 +178,16 @@ func (m *Model) renderHistoryListPane(outerW, outerH int) string {
 		lines = append(lines, "")
 		if m.historyCompletedOnly && (startCnt > 0 || createCnt > 0) {
 			lines = append(lines, mutedStyle.Render("  No tasks completed on this day."))
-			lines = append(lines, subtleStyle.Render(fmt.Sprintf("  There were %d started / %d created — press f to view all activity.", startCnt, createCnt)))
+			activity := fmt.Sprintf("  There were %d started / %d created — press f to view all activity.", startCnt, createCnt)
+			if m.proMode {
+				activity = fmt.Sprintf("  There were %d started / %d created.", startCnt, createCnt)
+			}
+			lines = append(lines, subtleStyle.Render(activity))
 		} else {
 			lines = append(lines, mutedStyle.Render("  No recorded activity on this day."))
-			lines = append(lines, subtleStyle.Render("  Use p / n to jump to the previous or next active day, or t for Today."))
+			if !m.proMode {
+				lines = append(lines, subtleStyle.Render("  Use p / n to jump to the previous or next active day, or t for Today."))
+			}
 		}
 	} else {
 		end := min(len(m.historyData.Items), m.historyScroll+listH)

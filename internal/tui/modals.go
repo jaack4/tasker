@@ -356,6 +356,7 @@ func (m *Model) renderHelpModal() string {
 		section("Search & Commands", [][2]string{
 			{"/  :", "Search / command bar"},
 			{"T  L", "Theme / ws tag left-right"},
+			{"P", "Pro mode (hide key hints)"},
 			{"q  ?", "Quit / close help"},
 		}),
 	}, "\n"))
@@ -364,7 +365,7 @@ func (m *Model) renderHelpModal() string {
 	content := strings.Join([]string{
 		lipgloss.NewStyle().Bold(true).Foreground(colorText).Render("✦ tasker — Vim Keybindings"),
 		body,
-		subtleStyle.Render("Commands: :add <title> · :ws <name> · :date 3d · :theme · :q"),
+		subtleStyle.Render("Commands: :add <title> · :ws <name> · :date 3d · :theme · :pro · :q"),
 	}, "\n")
 
 	return modalBoxStyle.Padding(0, 2).Width(boxW).Render(content)

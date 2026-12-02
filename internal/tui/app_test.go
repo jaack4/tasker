@@ -463,3 +463,56 @@ func TestEditAndDeleteTaskFromHistory(t *testing.T) {
 		t.Fatalf("expected task %d deleted from store", victim.ID)
 	}
 }
+
+func TestProModeHidesKeyHints(t *testing.T) {
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+
+	m := NewModel(s)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+
+	hints := []string{"s start", "a:add", "W new workspace", "History [H]", "Press a to add"}
+	out := m.View()
+	for _, h := range hints {
+		if !strings.Contains(out, h) {
+			t.Fatalf("expected %q visible by default", h)
+		}
+	}
+
+	// P enables pro mode and persists it.
+	m.Update(keyMsg("P"))
+	if !m.proMode {
+		t.Fatalf("expected proMode=true after P")
+	}
+	if v, _ := s.GetSetting("pro_mode"); v != "1" {
+		t.Fatalf("expected saved pro_mode=1, got %q", v)
+	}
+	m.toast = "" // ignore the confirmation toast
+	out = m.View()
+	for _, h := range hints {
+		if strings.Contains(out, h) {
+			t.Fatalf("expected %q hidden in pro mode", h)
+		}
+	}
+
+	// ? still opens the cheat sheet.
+	m.Update(keyMsg("?"))
+	if m.mode != ModeHelp || !strings.Contains(m.View(), "Vim Keybindings") {
+		t.Fatalf("expected help modal to open in pro mode")
+	}
+	m.Update(keyMsg("?"))
+
+	// Setting is restored on a fresh model.
+	if !NewModel(s).proMode {
+		t.Fatalf("expected pro mode to be restored from settings")
+	}
+
+	// :pro off disables it.
+	m.executeCommand("pro off")
+	if m.proMode {
+		t.Fatalf("expected proMode=false after :pro off")
+	}
+}

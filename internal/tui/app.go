@@ -73,6 +73,7 @@ type Model struct {
 	showDetail         bool
 	workspaceBadgeLeft bool
 	sidebarCollapsed   bool
+	proMode            bool
 	searchQuery        string
 	selectedEvents     []model.TaskEvent
 
@@ -183,6 +184,9 @@ func NewModel(s *store.Store) *Model {
 	}
 	if v, err := s.GetSetting("sidebar_collapsed"); err == nil && v == "1" {
 		m.sidebarCollapsed = true
+	}
+	if v, err := s.GetSetting("pro_mode"); err == nil && v == "1" {
+		m.proMode = true
 	}
 	return m
 }
@@ -524,6 +528,8 @@ func (m *Model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.setWorkspaceBadgeLeft(!m.workspaceBadgeLeft)
 	case "B":
 		return m.setSidebarCollapsed(!m.sidebarCollapsed)
+	case "P":
+		return m.setProMode(!m.proMode)
 	case "g":
 		m.pendingKey = "g"
 		return m, nil
@@ -1214,6 +1220,17 @@ func (m *Model) executeCommand(raw string) (tea.Model, tea.Cmd) {
 		default:
 			return m, m.setToast("error", "Usage: :sidebar [show|hide]")
 		}
+	case "pro":
+		switch strings.ToLower(arg) {
+		case "", "toggle":
+			return m.setProMode(!m.proMode)
+		case "on", "true", "1":
+			return m.setProMode(true)
+		case "off", "false", "0":
+			return m.setProMode(false)
+		default:
+			return m, m.setToast("error", "Usage: :pro [on|off]")
+		}
 	case "ws-left":
 		return m.setWorkspaceBadgeLeft(true)
 	case "ws-right":
@@ -1575,6 +1592,22 @@ func (m *Model) setSidebarCollapsed(collapsed bool) (tea.Model, tea.Cmd) {
 		return m, m.setToast("info", "Sidebar hidden (B or h to show)")
 	}
 	return m, m.setToast("info", "Sidebar shown")
+}
+
+// setProMode toggles "pro mode", which strips every on-screen key hint (footer
+// hints, pane header hints, empty-state tips) for a minimal UI. The full cheat
+// sheet remains available via ?. The choice is persisted.
+func (m *Model) setProMode(on bool) (tea.Model, tea.Cmd) {
+	m.proMode = on
+	val := "0"
+	if on {
+		val = "1"
+	}
+	_ = m.store.SetSetting("pro_mode", val)
+	if on {
+		return m, m.setToast("info", "Pro mode on — key hints hidden (? for help, P to undo)")
+	}
+	return m, m.setToast("info", "Pro mode off — key hints shown")
 }
 
 // sidebarVisible reports whether the workspace sidebar is drawn in the Tasks view.

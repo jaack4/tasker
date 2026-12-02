@@ -111,6 +111,7 @@ tasker ws rm Labs                # Safely moves tasks back to Inbox
 | `:` | Open command bar (`:add`, `:ws`, `:date YYYY-MM-DD\|3d`, `:theme`, `:today`, `:history`, `:q`) |
 | `T` | Open interactive theme picker with live preview |
 | `B` | Hide / show the Workspaces sidebar (remembered; `h` / `Tab` still peeks it open). Also `:sidebar [show\|hide]` |
+| `P` | Toggle **pro mode**: hides every on-screen key hint for a minimal UI (remembered; `?` still shows the cheat sheet). Also `:pro [on\|off]` |
 | `L` | Toggle `[Workspace]` badge between left and right side (in `All` / History views) |
 | `?` | Toggle keyboard cheat sheet |
 | `q` | Quit |
