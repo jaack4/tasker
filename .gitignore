@@ -1,0 +1,16 @@
+# Binaries
+/tasker
+/bin/
+*.exe
+*.out
+*.test
+
+# Local databases
+*.db
+*.db-shm
+*.db-wal
+
+# OS / Editor
+.DS_Store
+.idea/
+.vscode/

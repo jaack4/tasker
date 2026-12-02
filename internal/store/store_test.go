@@ -1,0 +1,243 @@
+package store
+
+import (
+	"testing"
+	"time"
+
+	"github.com/jaack/tasker/internal/model"
+)
+
+func openTestStore(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("open test store: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func TestWorkspacesLifecycle(t *testing.T) {
+	s := openTestStore(t)
+
+	// Inbox is seeded automatically.
+	wsList, err := s.ListWorkspaces()
+	if err != nil {
+		t.Fatalf("list workspaces: %v", err)
+	}
+	if len(wsList) != 1 || wsList[0].Name != DefaultWorkspaceName {
+		t.Fatalf("expected Inbox seeded, got %+v", wsList)
+	}
+
+	// Create custom workspace.
+	work, err := s.CreateWorkspace("Work", "")
+	if err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+	if work.Name != "Work" || work.Color == "" {
+		t.Fatalf("unexpected workspace: %+v", work)
+	}
+
+	// Duplicate name fails case-insensitively.
+	if _, err := s.CreateWorkspace("work", ""); err == nil {
+		t.Fatalf("expected duplicate workspace error")
+	}
+
+	// Rename workspace.
+	renamed, err := s.RenameWorkspace(work.ID, "Engineering", "#34D399")
+	if err != nil {
+		t.Fatalf("rename workspace: %v", err)
+	}
+	if renamed.Name != "Engineering" || renamed.Color != "#34D399" {
+		t.Fatalf("unexpected renamed workspace: %+v", renamed)
+	}
+
+	// Cannot delete Inbox.
+	inboxID, _ := s.InboxID()
+	if err := s.DeleteWorkspace(inboxID); err == nil {
+		t.Fatalf("expected error deleting Inbox")
+	}
+
+	// Tasks in deleted workspace are moved to Inbox, not lost.
+	task, err := s.CreateTask(renamed.ID, "Ship API", "notes", model.PriorityHigh, model.StatusTodo)
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	if err := s.DeleteWorkspace(renamed.ID); err != nil {
+		t.Fatalf("delete workspace: %v", err)
+	}
+
+	got, err := s.GetTask(task.ID)
+	if err != nil {
+		t.Fatalf("get task after workspace delete: %v", err)
+	}
+	if got.WorkspaceID != inboxID {
+		t.Fatalf("expected task moved to Inbox (%d), got %d", inboxID, got.WorkspaceID)
+	}
+}
+
+func TestTaskCRUDAndOrdering(t *testing.T) {
+	s := openTestStore(t)
+
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local)
+	s.SetClock(func() time.Time { return now })
+
+	tLow, err := s.CreateTask(0, "Low prio todo", "", model.PriorityLow, model.StatusTodo)
+	if err != nil {
+		t.Fatalf("create low task: %v", err)
+	}
+	now = now.Add(time.Minute)
+	tUrgent, err := s.CreateTask(0, "Urgent todo", "important note", model.PriorityUrgent, model.StatusTodo)
+	if err != nil {
+		t.Fatalf("create urgent task: %v", err)
+	}
+	now = now.Add(time.Minute)
+	tInProg, err := s.CreateTask(0, "Started task", "", model.PriorityMedium, model.StatusInProgress)
+	if err != nil {
+		t.Fatalf("create in-progress task: %v", err)
+	}
+	now = now.Add(time.Minute)
+	tDone, err := s.CreateTask(0, "Finished task", "", model.PriorityUrgent, model.StatusDone)
+	if err != nil {
+		t.Fatalf("create done task: %v", err)
+	}
+
+	// Active tasks exclude Done and sort In Progress before Todo, then by Priority.
+	active, err := s.ListTasks(model.TaskFilter{})
+	if err != nil {
+		t.Fatalf("list active tasks: %v", err)
+	}
+	if len(active) != 3 {
+		t.Fatalf("expected 3 active tasks, got %d", len(active))
+	}
+	if active[0].ID != tInProg.ID || active[1].ID != tUrgent.ID || active[2].ID != tLow.ID {
+		t.Fatalf("unexpected task sort order: %+v", active)
+	}
+
+	// IncludeCompleted returns Done at the bottom.
+	all, err := s.ListTasks(model.TaskFilter{IncludeCompleted: true})
+	if err != nil {
+		t.Fatalf("list all tasks: %v", err)
+	}
+	if len(all) != 4 || all[3].ID != tDone.ID {
+		t.Fatalf("expected done task last, got %+v", all)
+	}
+
+	// Search matches title and notes.
+	found, err := s.ListTasks(model.TaskFilter{Search: "important"})
+	if err != nil {
+		t.Fatalf("search tasks: %v", err)
+	}
+	if len(found) != 1 || found[0].ID != tUrgent.ID {
+		t.Fatalf("expected search hit tUrgent, got %+v", found)
+	}
+
+	// Toggle done sets completed_at, toggling again reopens.
+	completed, err := s.ToggleTaskDone(tUrgent.ID)
+	if err != nil {
+		t.Fatalf("toggle done: %v", err)
+	}
+	if completed.Status != model.StatusDone || completed.CompletedAt == nil {
+		t.Fatalf("expected done with completed_at, got %+v", completed)
+	}
+	reopened, err := s.ToggleTaskDone(tUrgent.ID)
+	if err != nil {
+		t.Fatalf("toggle reopen: %v", err)
+	}
+	if reopened.Status != model.StatusTodo || reopened.CompletedAt != nil {
+		t.Fatalf("expected reopened todo with nil completed_at, got %+v", reopened)
+	}
+}
+
+func TestHistoryByDayAndStreak(t *testing.T) {
+	s := openTestStore(t)
+
+	day1 := time.Date(2026, 11, 29, 9, 0, 0, 0, time.Local)
+	day2 := time.Date(2026, 11, 30, 11, 0, 0, 0, time.Local)
+	day3 := time.Date(2026, 12, 1, 14, 0, 0, 0, time.Local)
+
+	current := day1
+	s.SetClock(func() time.Time { return current })
+
+	work, err := s.CreateWorkspace("Work", "")
+	if err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+
+	// Day 1: create two tasks, complete one.
+	t1, _ := s.CreateTask(work.ID, "Write spec", "", model.PriorityHigh, model.StatusTodo)
+	current = current.Add(30 * time.Minute)
+	_, _ = s.SetTaskStatus(t1.ID, model.StatusInProgress)
+	current = current.Add(time.Hour)
+	_, _ = s.SetTaskStatus(t1.ID, model.StatusDone)
+
+	t2, _ := s.CreateTask(0, "Refactor parser", "", model.PriorityMedium, model.StatusTodo)
+
+	// Day 2: start and complete t2.
+	current = day2
+	_, _ = s.SetTaskStatus(t2.ID, model.StatusInProgress)
+	current = current.Add(2 * time.Hour)
+	_, _ = s.SetTaskStatus(t2.ID, model.StatusDone)
+
+	// Day 3: create and complete t3, reopen t1 (should NOT erase Day 1 completion history!).
+	current = day3
+	t3, _ := s.CreateTask(work.ID, "Release v1", "", model.PriorityUrgent, model.StatusTodo)
+	current = current.Add(15 * time.Minute)
+	_, _ = s.SetTaskStatus(t3.ID, model.StatusDone)
+	current = current.Add(15 * time.Minute)
+	_, _ = s.ToggleTaskDone(t1.ID) // reopen t1 on Day 3
+
+	// Day 1 still shows t1 completed even though t1 was reopened on Day 3!
+	h1, err := s.GetDayHistory("2026-11-29", 0, true)
+	if err != nil {
+		t.Fatalf("day1 history: %v", err)
+	}
+	if h1.CompletedCount != 1 || len(h1.Items) != 1 || h1.Items[0].Task.ID != t1.ID {
+		t.Fatalf("expected t1 completed on day1, got %+v", h1)
+	}
+
+	// Day 1 all activity includes both t1 and t2 (t2 was created on Day 1).
+	h1All, err := s.GetDayHistory("2026-11-29", 0, false)
+	if err != nil {
+		t.Fatalf("day1 all history: %v", err)
+	}
+	if len(h1All.Items) != 2 || h1All.CreatedCount != 2 {
+		t.Fatalf("expected 2 items created on day1, got %+v", h1All)
+	}
+
+	// Workspace filtering on Day 2 (t2 is in Inbox, not Work).
+	h2Work, err := s.GetDayHistory("2026-11-30", work.ID, true)
+	if err != nil {
+		t.Fatalf("day2 work history: %v", err)
+	}
+	if len(h2Work.Items) != 0 {
+		t.Fatalf("expected 0 Work completions on day2, got %+v", h2Work)
+	}
+
+	// Day counts across the 3-day range.
+	counts, err := s.GetDayCounts("2026-11-29", "2026-12-01", 0)
+	if err != nil {
+		t.Fatalf("day counts: %v", err)
+	}
+	if counts["2026-11-29"].CompletedCount != 1 || counts["2026-11-30"].CompletedCount != 1 || counts["2026-12-01"].CompletedCount != 1 {
+		t.Fatalf("unexpected day counts: %+v", counts)
+	}
+
+	// Adjacent active date jumping (for Work workspace: Day 1 and Day 3 only, skips Day 2!).
+	prevWork, err := s.FindAdjacentActiveDate("2026-12-01", work.ID, true, false)
+	if err != nil {
+		t.Fatalf("find prev active date: %v", err)
+	}
+	if prevWork != "2026-11-29" {
+		t.Fatalf("expected 2026-11-29, got %s", prevWork)
+	}
+
+	// Stats & streak = 3 consecutive days!
+	stats, err := s.GetStats("2026-12-01")
+	if err != nil {
+		t.Fatalf("get stats: %v", err)
+	}
+	if stats.DoneToday != 1 || stats.StreakDays != 3 {
+		t.Fatalf("expected DoneToday=1 StreakDays=3, got %+v", stats)
+	}
+}

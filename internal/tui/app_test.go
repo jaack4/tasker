@@ -1,0 +1,198 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/jaack/tasker/internal/model"
+	"github.com/jaack/tasker/internal/store"
+)
+
+func keyMsg(s string) tea.KeyMsg {
+	switch s {
+	case "enter":
+		return tea.KeyMsg{Type: tea.KeyEnter}
+	case "esc":
+		return tea.KeyMsg{Type: tea.KeyEsc}
+	case "tab":
+		return tea.KeyMsg{Type: tea.KeyTab}
+	case " ":
+		return tea.KeyMsg{Type: tea.KeySpace}
+	default:
+		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
+	}
+}
+
+func typeString(m *Model, text string) {
+	for _, r := range text {
+		m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+}
+
+func TestTUIWorkflowsAndHistory(t *testing.T) {
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+
+	now := time.Date(2026, 12, 1, 15, 30, 0, 0, time.Local)
+	s.SetClock(func() time.Time { return now })
+
+	m := NewModel(s)
+	m.nowFn = func() time.Time { return now }
+	m.historyDate = localMidnight(now)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 34})
+
+	// 1. Add a new workspace via W modal.
+	m.Update(keyMsg("W"))
+	if m.mode != ModeWorkspaceForm {
+		t.Fatalf("expected ModeWorkspaceForm, got %v", m.mode)
+	}
+	typeString(m, "Work")
+	m.Update(keyMsg("enter"))
+	if m.mode != ModeNormal {
+		t.Fatalf("expected ModeNormal after creating workspace, got %v", m.mode)
+	}
+	if len(m.workspaces) != 2 || m.currentWorkspaceName() != "Work" {
+		t.Fatalf("expected Work workspace selected, got %q (len=%d)", m.currentWorkspaceName(), len(m.workspaces))
+	}
+
+	// 2. Add a task via 'a' modal and save immediately with Enter.
+	m.Update(keyMsg("a"))
+	if m.mode != ModeTaskForm {
+		t.Fatalf("expected ModeTaskForm, got %v", m.mode)
+	}
+	typeString(m, "Build Go TUI")
+	m.Update(keyMsg("enter"))
+	if m.mode != ModeNormal {
+		t.Fatalf("expected ModeNormal after saving task, got %v", m.mode)
+	}
+	if len(m.tasks) != 1 || m.tasks[0].Title != "Build Go TUI" {
+		t.Fatalf("expected task created, got %+v", m.tasks)
+	}
+
+	// 3. Set priority P1 via '1', start via 's', then complete via 'x'.
+	m.Update(keyMsg("1"))
+	if m.tasks[0].Priority != model.PriorityUrgent {
+		t.Fatalf("expected P1 priority, got %v", m.tasks[0].Priority)
+	}
+	m.Update(keyMsg("s"))
+	if m.tasks[0].Status != model.StatusInProgress {
+		t.Fatalf("expected In Progress status, got %v", m.tasks[0].Status)
+	}
+	m.Update(keyMsg("x"))
+	if len(m.tasks) != 0 {
+		t.Fatalf("expected completed task hidden in active view, got %d", len(m.tasks))
+	}
+
+	// 4. Switch to History view with 'H' and verify today's accomplishment appears!
+	m.Update(keyMsg("H"))
+	if m.view != ViewHistory {
+		t.Fatalf("expected ViewHistory, got %v", m.view)
+	}
+	if m.historyData == nil || m.historyData.CompletedCount != 1 || len(m.historyData.Items) != 1 {
+		t.Fatalf("expected 1 completed item in today's history, got %+v", m.historyData)
+	}
+	viewStr := m.View()
+	if !strings.Contains(viewStr, "Build Go TUI") {
+		t.Fatalf("expected history view to render completed task title")
+	}
+
+	// 5. Step backward a day with 'h', then back to today with 't'.
+	m.Update(keyMsg("h"))
+	if m.historyDate.Format("2006-01-02") != "2026-11-30" {
+		t.Fatalf("expected 2026-11-30 after h, got %s", m.historyDate.Format("2006-01-02"))
+	}
+	m.Update(keyMsg("t"))
+	if m.historyDate.Format("2006-01-02") != "2026-12-01" {
+		t.Fatalf("expected 2026-12-01 after t, got %s", m.historyDate.Format("2006-01-02"))
+	}
+
+	// 6. Command bar ':add Ship docs' creates a task and switches to Tasks view.
+	m.Update(keyMsg(":"))
+	typeString(m, "add Ship docs")
+	m.Update(keyMsg("enter"))
+	if m.view != ViewTasks {
+		t.Fatalf("expected ViewTasks after :add, got %v", m.view)
+	}
+	if len(m.tasks) != 1 || m.tasks[0].Title != "Ship docs" {
+		t.Fatalf("expected 'Ship docs' created via :add, got %+v", m.tasks)
+	}
+
+	// 7. Vim 'dd' opens delete confirmation and 'y' deletes.
+	m.Update(keyMsg("d"))
+	m.Update(keyMsg("d"))
+	if m.mode != ModeConfirmDelete {
+		t.Fatalf("expected ModeConfirmDelete after dd, got %v", m.mode)
+	}
+	m.Update(keyMsg("y"))
+	if m.mode != ModeNormal || len(m.tasks) != 0 {
+		t.Fatalf("expected task deleted after confirmation, got len=%d mode=%v", len(m.tasks), m.mode)
+	}
+}
+
+func TestTUIRenderDimensionsFit(t *testing.T) {
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+
+	work, _ := s.CreateWorkspace("Work", "")
+	t1, _ := s.CreateTask(work.ID, "Refactor authentication middleware", "Check JWT refresh edge cases", model.PriorityUrgent, model.StatusInProgress)
+	_, _ = s.CreateTask(work.ID, "Write integration tests", "", model.PriorityHigh, model.StatusTodo)
+	t3, _ := s.CreateTask(0, "Ship v1 release", "", model.PriorityMedium, model.StatusDone)
+	_ = t1
+	_ = t3
+
+	m := NewModel(s)
+
+	sizes := [][2]int{
+		{80, 24},
+		{120, 34},
+	}
+	for _, sz := range sizes {
+		w, h := sz[0], sz[1]
+		m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+
+		// Tasks view
+		m.view = ViewTasks
+		out := m.View()
+		if gotH := lipgloss.Height(out); gotH > h {
+			t.Errorf("Tasks view at %dx%d overflowed height: got %d", w, h, gotH)
+		}
+
+		// History view
+		m.view = ViewHistory
+		m.reloadHistory()
+		outH := m.View()
+		if gotH := lipgloss.Height(outH); gotH > h {
+			t.Errorf("History view at %dx%d overflowed height: got %d", w, h, gotH)
+		}
+
+		// All modals fit within terminal dimensions
+		for _, mode := range []InputMode{
+			ModeHelp,
+			ModeTaskForm,
+			ModeWorkspaceForm,
+			ModeStatusPicker,
+			ModeMovePicker,
+			ModeConfirmDelete,
+		} {
+			m.mode = mode
+			outM := m.View()
+			if gotH := lipgloss.Height(outM); gotH > h {
+				t.Errorf("Modal %d at %dx%d overflowed height: got %d", mode, w, h, gotH)
+			}
+			if gotW := lipgloss.Width(outM); gotW > w {
+				t.Errorf("Modal %d at %dx%d overflowed width: got %d", mode, w, h, gotW)
+			}
+		}
+		m.mode = ModeNormal
+	}
+}
