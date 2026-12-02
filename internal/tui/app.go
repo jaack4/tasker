@@ -66,13 +66,14 @@ type Model struct {
 	wsIndex    int
 
 	// Tasks view state
-	tasks          []model.Task
-	taskIndex      int
-	taskScroll     int
-	showCompleted  bool
-	showDetail     bool
-	searchQuery    string
-	selectedEvents []model.TaskEvent
+	tasks              []model.Task
+	taskIndex          int
+	taskScroll         int
+	showCompleted      bool
+	showDetail         bool
+	workspaceBadgeLeft bool
+	searchQuery        string
+	selectedEvents     []model.TaskEvent
 
 	// History view state
 	historyDate          time.Time
@@ -175,6 +176,9 @@ func NewModel(s *store.Store) *Model {
 	m.reloadAll()
 	if savedTheme, err := s.GetSetting("theme"); err == nil && savedTheme != "" {
 		ApplyTheme(savedTheme)
+	}
+	if savedPos, err := s.GetSetting("workspace_badge_pos"); err == nil && strings.EqualFold(savedPos, "left") {
+		m.workspaceBadgeLeft = true
 	}
 	return m
 }
@@ -512,6 +516,8 @@ func (m *Model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "T":
 		m.openThemePicker()
 		return m, nil
+	case "L":
+		return m.setWorkspaceBadgeLeft(!m.workspaceBadgeLeft)
 	case "g":
 		m.pendingKey = "g"
 		return m, nil
@@ -1191,6 +1197,21 @@ func (m *Model) executeCommand(raw string) (tea.Model, tea.Cmd) {
 		}
 		_ = m.store.SetSetting("theme", t.Name)
 		return m, m.setToast("success", "Theme: "+t.Label)
+	case "ws-left":
+		return m.setWorkspaceBadgeLeft(true)
+	case "ws-right":
+		return m.setWorkspaceBadgeLeft(false)
+	case "ws-pos", "ws-align":
+		switch strings.ToLower(arg) {
+		case "":
+			return m.setWorkspaceBadgeLeft(!m.workspaceBadgeLeft)
+		case "left", "l":
+			return m.setWorkspaceBadgeLeft(true)
+		case "right", "r":
+			return m.setWorkspaceBadgeLeft(false)
+		default:
+			return m, m.setToast("error", "Usage: :ws-pos [left|right]")
+		}
 	default:
 		return m, m.setToast("error", fmt.Sprintf("Unknown command :%s (try :help)", cmdName))
 	}
@@ -1508,6 +1529,30 @@ func (m *Model) updateMovePicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.setToast("success", fmt.Sprintf("→ Moved %q to %s", truncateLine(updated.Title, 28), dest.Name))
 	}
 	return m, nil
+}
+
+func (m *Model) setWorkspaceBadgeLeft(left bool) (tea.Model, tea.Cmd) {
+	m.workspaceBadgeLeft = left
+	pos := "right"
+	if left {
+		pos = "left"
+	}
+	_ = m.store.SetSetting("workspace_badge_pos", pos)
+	return m, m.setToast("info", "Workspace badge position: "+pos)
+}
+
+func (m *Model) maxWorkspaceBadgeWidth() int {
+	maxW := 7 // e.g. "[Inbox]"
+	for _, w := range m.workspaces {
+		bw := lipgloss.Width("[" + w.Name + "]")
+		if bw > maxW {
+			maxW = bw
+		}
+	}
+	if maxW > 14 {
+		maxW = 14
+	}
+	return maxW
 }
 
 func (m *Model) openThemePicker() {

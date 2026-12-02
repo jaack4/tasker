@@ -353,7 +353,7 @@ func (m *Model) renderHelpModal() string {
 		}),
 		section("Search & Commands", [][2]string{
 			{"/  :", "Search / command bar"},
-			{"T", "Switch color theme"},
+			{"T  L", "Theme / ws tag left-right"},
 			{"q  ?", "Quit / close help"},
 		}),
 	}, "\n"))

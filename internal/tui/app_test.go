@@ -293,3 +293,46 @@ func TestReopenTaskFromHistoryUpdatesCompletedView(t *testing.T) {
 		t.Fatalf("expected task back in active list as Todo, got %+v", m.tasks)
 	}
 }
+
+func TestWorkspaceBadgeLeftRightOption(t *testing.T) {
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+
+	work, _ := s.CreateWorkspace("Work", "")
+	_, _ = s.CreateTask(work.ID, "Aligned task title", "", model.PriorityHigh, model.StatusTodo)
+
+	m := NewModel(s)
+	m.wsIndex = 0 // "All" view
+	m.reloadTasks(0)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+
+	// Default: right side (title appears before [Work])
+	rightOut := m.renderTaskRow(m.tasks[0], false, true, 70)
+	if strings.Index(rightOut, "Aligned task title") > strings.Index(rightOut, "[Work]") {
+		t.Fatalf("expected title before [Work] by default, got: %q", rightOut)
+	}
+
+	// Press 'L' to move workspace badge to the left and persist setting
+	m.Update(keyMsg("L"))
+	if !m.workspaceBadgeLeft {
+		t.Fatalf("expected workspaceBadgeLeft=true after L")
+	}
+	saved, err := s.GetSetting("workspace_badge_pos")
+	if err != nil || saved != "left" {
+		t.Fatalf("expected saved workspace_badge_pos=left, got %q (err=%v)", saved, err)
+	}
+
+	leftOut := m.renderTaskRow(m.tasks[0], false, true, 70)
+	if strings.Index(leftOut, "[Work]") > strings.Index(leftOut, "Aligned task title") {
+		t.Fatalf("expected [Work] before title when workspaceBadgeLeft=true, got: %q", leftOut)
+	}
+
+	// NewModel reloads persisted preference
+	m2 := NewModel(s)
+	if !m2.workspaceBadgeLeft {
+		t.Fatalf("expected NewModel to restore workspaceBadgeLeft=true")
+	}
+}

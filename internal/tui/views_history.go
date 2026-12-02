@@ -231,12 +231,17 @@ func (m *Model) renderHistoryRow(item model.DayActivityItem, selected bool, cont
 			rightParts = append(rightParts, subtleStyle.Render("took "+model.FormatDuration(dur)))
 		}
 	}
-	if m.historyWorkspaceID == 0 {
+	if m.historyWorkspaceID == 0 && !m.workspaceBadgeLeft {
 		rightParts = append(rightParts, renderWorkspaceBadge(item.Task.WorkspaceName, item.Task.WorkspaceColor))
 	}
 	right := strings.Join(rightParts, " ")
 
 	prefix := fmt.Sprintf("%s%s %s %s ", cursor, timeStr, prio, padRight(primaryBadge, 9))
+	if m.historyWorkspaceID == 0 && m.workspaceBadgeLeft {
+		maxW := m.maxWorkspaceBadgeWidth()
+		wsName := truncateLine(item.Task.WorkspaceName, maxW-2)
+		prefix += padRight(renderWorkspaceBadge(wsName, item.Task.WorkspaceColor), maxW) + " "
+	}
 	availTitleW := contentW - lipgloss.Width(prefix) - lipgloss.Width(right) - 2
 	if availTitleW < 10 {
 		right = ""

@@ -314,7 +314,7 @@ func (m *Model) renderTaskRow(t model.Task, selected bool, showWsPill bool, cont
 	if t.Notes != "" {
 		rightParts = append(rightParts, subtleStyle.Render("≡"))
 	}
-	if showWsPill {
+	if showWsPill && !m.workspaceBadgeLeft {
 		rightParts = append(rightParts, renderWorkspaceBadge(t.WorkspaceName, t.WorkspaceColor))
 	}
 	if t.Status == model.StatusInProgress && t.StartedAt != nil {
@@ -327,6 +327,11 @@ func (m *Model) renderTaskRow(t model.Task, selected bool, showWsPill bool, cont
 	right := strings.Join(rightParts, " ")
 
 	prefix := cursor + statusIcon + " " + prioBadge + " "
+	if showWsPill && m.workspaceBadgeLeft {
+		maxW := m.maxWorkspaceBadgeWidth()
+		wsName := truncateLine(t.WorkspaceName, maxW-2)
+		prefix += padRight(renderWorkspaceBadge(wsName, t.WorkspaceColor), maxW) + " "
+	}
 	availTitleW := contentW - lipgloss.Width(prefix) - lipgloss.Width(right) - 2
 	if availTitleW < 8 {
 		right = ""

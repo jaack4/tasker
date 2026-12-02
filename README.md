@@ -109,6 +109,7 @@ tasker ws rm Labs                # Safely moves tasks back to Inbox
 | `/` | Live search across titles, notes, and workspaces (`Esc` to clear) |
 | `:` | Open command bar (`:add`, `:ws`, `:date YYYY-MM-DD\|3d`, `:theme`, `:today`, `:history`, `:q`) |
 | `T` | Open interactive theme picker with live preview |
+| `L` | Toggle `[Workspace]` badge between left and right side (in `All` / History views) |
 | `?` | Toggle keyboard cheat sheet |
 | `q` | Quit |
 
