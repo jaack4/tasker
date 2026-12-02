@@ -78,7 +78,8 @@ tasker status 2 blocked
 tasker prio 2 high
 tasker mv 2 Inbox
 tasker edit 2 --title "Write benchmarks" --notes "cover the hot path"
-tasker rm 2                      # Permanently deletes the task and its history
+tasker rm 2                      # Deletes the task (restorable for 7 days)
+tasker restore 2                 # Brings a deleted task back with its history
 
 # Look back at what you got done
 tasker history                   # Today's completed tasks
@@ -119,7 +120,7 @@ tasker ws rm Labs                # Safely moves tasks back to Inbox
 | `H` | Toggle **Tasks** ↔ **History (Day-by-Day)** view |
 | `i` | Toggle right-hand Details & Timeline pane |
 | `/` | Live search across titles, notes, and workspaces (`Esc` to clear) |
-| `:` | Open command bar (`:add`, `:ws`, `:pomo [50/10]`, `:timer stop\|pause\|resume\|skip\|discard`, `:notify on\|off`, `:ws-pos left\|right`, `:date YYYY-MM-DD\|3d`, `:theme`, `:today`, `:history`, `:q`) |
+| `:` | Open command bar (`:add`, `:ws`, `:pomo [50/10]`, `:timer stop\|pause\|resume\|skip\|discard`, `:notify on\|off`, `:ws-pos left\|right`, `:date YYYY-MM-DD\|3d`, `:theme`, `:today`, `:history`, `:undo`, `:q`) |
 | `T` | Open interactive theme picker with live preview |
 | `B` | Hide / show the Workspaces sidebar (remembered; `h` / `Tab` still peeks it open). Also `:sidebar [show\|hide]` |
 | `P` | Toggle **pro mode**: hides every on-screen key hint for a minimal UI (remembered; `?` still shows the cheat sheet). Also `:pro [on\|off]` |
@@ -135,15 +136,16 @@ tasker ws rm Labs                # Safely moves tasks back to Inbox
 | `s` | Start task (`In Progress`) or pause back to `Todo` |
 | `x` / `Space` | Toggle `Done` |
 | `b` | Toggle `Blocked` |
-| `t` | Start a stopwatch timer on the task (or pause / resume it if it's the one being timed). Fires after a short pause so it can tell a lone `t` from `ts` / `tx` |
+| `t` | Start a stopwatch timer on the task (or pause / resume it if it's the one being timed). |
 | `p` | Start a pomodoro on the task (or pause / resume its timer) |
-| `ts` / `:timer stop` | Stop the timer and log its time (finishing the task or timing another one also stops it) |
-| `tx` / `:timer discard` | Stop the timer and throw away the time it tracked this session (earlier sessions are kept) |
+| `:timer stop` | Stop the timer and log its time (finishing the task or timing another one also stops it) |
+| `X` / `:timer discard` | Stop the timer and throw away the time it tracked this session (earlier sessions are kept) |
 | `gt` | Jump to the task the timer is running on (switches workspace if needed) |
 | `S` | Open status picker (`t` Todo, `s` In Progress, `b` Blocked, `d` Done, `c` Cancelled) |
 | `1` / `2` / `3` / `4` | Set priority (`P1` Urgent, `P2` High, `P3` Medium, `P4` Low) |
 | `m` | Move task to another workspace |
-| `dd` | Delete selected task or workspace (with confirmation) |
+| `dd` | Delete selected task right away, or workspace (with confirmation) |
+| `u` / `:undo` | Undo the last task delete (repeat to undo earlier ones) |
 | `c` | Show / hide completed & cancelled tasks |
 | `W` | Create a new workspace from anywhere |
 | `r` | Rename / recolor workspace (in sidebar) |
@@ -159,7 +161,7 @@ tasker ws rm Labs                # Safely moves tasks back to Inbox
 | `f` / `Tab` | Toggle **Completed only** ↔ **All day activity** |
 | `w` | Cycle workspace filter |
 | `e` / `Enter` | Edit the selected task |
-| `dd` | Delete the selected task, removing it from history (with confirmation) |
+| `dd` | Delete the selected task (`u` undoes it) |
 | `x` / `s` / `1`-`4` | Toggle done / start / set priority on the selected task |
 
 ### Timers & Pomodoro

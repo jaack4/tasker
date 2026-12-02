@@ -132,7 +132,8 @@ CREATE TABLE IF NOT EXISTS tasks (
 	updated_at TEXT NOT NULL,
 	started_at TEXT,
 	completed_at TEXT,
-	completed_date TEXT
+	completed_date TEXT,
+	deleted_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS task_events (
@@ -196,6 +197,10 @@ CREATE INDEX IF NOT EXISTS idx_time_entries_date ON time_entries(local_date);
 `
 	if _, err := s.db.Exec(schemaIndexes); err != nil {
 		return fmt.Errorf("init indexes: %w", err)
+	}
+
+	if err := s.purgeDeletedTasks(s.now().Add(-DeletedTaskRetention)); err != nil {
+		return fmt.Errorf("purge deleted tasks: %w", err)
 	}
 
 	// Ensure default Inbox workspace exists.
@@ -323,6 +328,12 @@ ALTER TABLE task_events_migrated RENAME TO task_events;
 			return err
 		}
 	}
+	// 4. Ensure tasks has deleted_at (soft delete, so deletions can be undone).
+	if !taskCols["deleted_at"] {
+		if _, err := s.db.Exec(`ALTER TABLE tasks ADD COLUMN deleted_at TEXT`); err != nil {
+			return err
+		}
+	}
 	rows, err := s.db.Query(`SELECT id, completed_at FROM tasks WHERE status = 'done' AND completed_at IS NOT NULL AND (completed_date IS NULL OR completed_date = '')`)
 	if err == nil {
 		type doneRow struct {
@@ -396,7 +407,7 @@ func (s *Store) ListWorkspaces() ([]model.Workspace, error) {
 			COALESCE(SUM(CASE WHEN t.status IN ('todo', 'in_progress', 'blocked') THEN 1 ELSE 0 END), 0) AS active_count,
 			COALESCE(SUM(CASE WHEN t.status = 'done' THEN 1 ELSE 0 END), 0) AS done_count
 		FROM workspaces w
-		LEFT JOIN tasks t ON t.workspace_id = w.id
+		LEFT JOIN tasks t ON t.workspace_id = w.id AND t.deleted_at IS NULL
 		GROUP BY w.id
 		ORDER BY w.sort_order ASC, w.id ASC
 	`)
@@ -427,7 +438,7 @@ func (s *Store) GetWorkspaceByID(id int64) (*model.Workspace, error) {
 			COALESCE(SUM(CASE WHEN t.status IN ('todo', 'in_progress', 'blocked') THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN t.status = 'done' THEN 1 ELSE 0 END), 0)
 		FROM workspaces w
-		LEFT JOIN tasks t ON t.workspace_id = w.id
+		LEFT JOIN tasks t ON t.workspace_id = w.id AND t.deleted_at IS NULL
 		WHERE w.id = ?
 		GROUP BY w.id
 	`, id).Scan(&w.ID, &w.Name, &w.Color, &w.SortOrder, &createdRaw, &w.ActiveCount, &w.DoneCount)
@@ -451,7 +462,7 @@ func (s *Store) GetWorkspaceByName(name string) (*model.Workspace, error) {
 			COALESCE(SUM(CASE WHEN t.status IN ('todo', 'in_progress', 'blocked') THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN t.status = 'done' THEN 1 ELSE 0 END), 0)
 		FROM workspaces w
-		LEFT JOIN tasks t ON t.workspace_id = w.id
+		LEFT JOIN tasks t ON t.workspace_id = w.id AND t.deleted_at IS NULL
 		WHERE w.name = ? COLLATE NOCASE
 		GROUP BY w.id
 	`, name).Scan(&w.ID, &w.Name, &w.Color, &w.SortOrder, &createdRaw, &w.ActiveCount, &w.DoneCount)
@@ -743,10 +754,11 @@ SELECT
 	` + trackedSecondsSQL + `
 FROM tasks t
 JOIN workspaces w ON w.id = t.workspace_id
+WHERE t.deleted_at IS NULL
 `
 
 func (s *Store) GetTask(id int64) (*model.Task, error) {
-	row := s.db.QueryRow(taskSelectSQL+` WHERE t.id = ?`, id)
+	row := s.db.QueryRow(taskSelectSQL+` AND t.id = ?`, id)
 	t, err := scanTask(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -789,8 +801,8 @@ func (s *Store) ListTasks(filter model.TaskFilter) ([]model.Task, error) {
 	}
 
 	query := taskSelectSQL
-	if len(conds) > 0 {
-		query += " WHERE " + strings.Join(conds, " AND ")
+	for _, c := range conds {
+		query += " AND " + c
 	}
 
 	rows, err := s.db.Query(query, args...)
@@ -966,16 +978,46 @@ func (s *Store) MoveTask(id int64, workspaceID int64) (*model.Task, error) {
 	return s.UpdateTask(id, existing.Title, existing.Notes, workspaceID, existing.Priority, existing.Status)
 }
 
+// DeletedTaskRetention is how long a deleted task can still be restored before
+// it (with its events and logged time) is purged for good on a later open.
+const DeletedTaskRetention = 7 * 24 * time.Hour
+
+// DeleteTask soft-deletes a task: it disappears everywhere but keeps its events
+// and logged time so RestoreTask can bring it back. A timer running on it is
+// stopped (and its time logged) first.
 func (s *Store) DeleteTask(id int64) error {
-	res, err := s.db.Exec(`DELETE FROM tasks WHERE id = ?`, id)
+	if _, err := s.GetTask(id); err != nil {
+		return err
+	}
+	if err := s.stopTimerForTask(id); err != nil {
+		return err
+	}
+	res, err := s.db.Exec(`UPDATE tasks SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL`, formatTS(s.now()), id)
 	if err != nil {
 		return fmt.Errorf("delete task %d: %w", id, err)
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
+	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// RestoreTask undoes DeleteTask, as long as the task has not been purged yet.
+func (s *Store) RestoreTask(id int64) (*model.Task, error) {
+	res, err := s.db.Exec(`UPDATE tasks SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL`, id)
+	if err != nil {
+		return nil, fmt.Errorf("restore task %d: %w", id, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+	return s.GetTask(id)
+}
+
+// purgeDeletedTasks permanently removes tasks soft-deleted before cutoff.
+func (s *Store) purgeDeletedTasks(cutoff time.Time) error {
+	_, err := s.db.Exec(`DELETE FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?`, formatTS(cutoff))
+	return err
 }
 
 func (s *Store) ListTaskEvents(taskID int64) ([]model.TaskEvent, error) {
@@ -1035,7 +1077,7 @@ SELECT
 FROM task_events e
 JOIN tasks t ON t.id = e.task_id
 JOIN workspaces w ON w.id = t.workspace_id
-WHERE e.local_date = ?
+WHERE e.local_date = ? AND t.deleted_at IS NULL
 `
 	args := []any{localDate}
 	if workspaceID > 0 {
@@ -1154,7 +1196,7 @@ SELECT
 	COUNT(*) AS total_events
 FROM task_events e
 JOIN tasks t ON t.id = e.task_id
-WHERE e.local_date >= ? AND e.local_date <= ?
+WHERE e.local_date >= ? AND e.local_date <= ? AND t.deleted_at IS NULL
 `
 	args := []any{startDate, endDate}
 	if workspaceID > 0 {
@@ -1186,6 +1228,7 @@ WHERE e.local_date >= ? AND e.local_date <= ?
 SELECT completed_date, COUNT(*)
 FROM tasks
 WHERE status = 'done'
+  AND deleted_at IS NULL
   AND completed_date >= ?
   AND completed_date <= ?
 `
@@ -1232,6 +1275,7 @@ func (s *Store) FindAdjacentActiveDate(localDate string, workspaceID int64, comp
 SELECT %s(completed_date)
 FROM tasks
 WHERE status = 'done'
+  AND deleted_at IS NULL
   AND completed_date IS NOT NULL
   AND completed_date %s ?
 `, aggFn, op)
@@ -1244,7 +1288,7 @@ WHERE status = 'done'
 SELECT %s(e.local_date)
 FROM task_events e
 JOIN tasks t ON t.id = e.task_id
-WHERE e.local_date %s ?
+WHERE e.local_date %s ? AND t.deleted_at IS NULL
 `, aggFn, op)
 		if workspaceID > 0 {
 			query += " AND t.workspace_id = ?"
@@ -1282,6 +1326,7 @@ func (s *Store) GetStats(today string) (Stats, error) {
 			COALESCE(SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN status = 'done' AND completed_date = ? THEN 1 ELSE 0 END), 0)
 		FROM tasks
+		WHERE deleted_at IS NULL
 	`, today).Scan(&st.ActiveCount, &st.InProgressCnt, &st.TotalDone, &st.DoneToday)
 	if err != nil {
 		return st, err
@@ -1291,7 +1336,7 @@ func (s *Store) GetStats(today string) (Stats, error) {
 	rows, err := s.db.Query(`
 		SELECT DISTINCT completed_date
 		FROM tasks
-		WHERE status = 'done' AND completed_date IS NOT NULL AND completed_date <= ?
+		WHERE status = 'done' AND deleted_at IS NULL AND completed_date IS NOT NULL AND completed_date <= ?
 		ORDER BY completed_date DESC
 		LIMIT 365
 	`, today)

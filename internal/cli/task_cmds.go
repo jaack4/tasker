@@ -433,7 +433,7 @@ func newRmCmd(openStore func() (*store.Store, error)) *cobra.Command {
 	return &cobra.Command{
 		Use:     "rm <id>",
 		Aliases: []string{"delete", "del"},
-		Short:   "Delete a task permanently",
+		Short:   "Delete a task (restore it within 7 days with tasker restore)",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := parseID(args[0])
@@ -449,7 +449,37 @@ func newRmCmd(openStore func() (*store.Store, error)) *cobra.Command {
 			if err := s.DeleteTask(id); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Deleted task #%d\n", id)
+			fmt.Fprintf(cmd.OutOrStdout(), "Deleted task #%d (undo: tasker restore %d)\n", id, id)
+			return nil
+		},
+	}
+}
+
+func newRestoreCmd(openStore func() (*store.Store, error)) *cobra.Command {
+	return &cobra.Command{
+		Use:     "restore <id>",
+		Aliases: []string{"undelete"},
+		Short:   "Restore a deleted task",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := parseID(args[0])
+			if err != nil {
+				return err
+			}
+			s, err := openStore()
+			if err != nil {
+				return err
+			}
+			defer s.Close()
+
+			t, err := s.RestoreTask(id)
+			if errors.Is(err, store.ErrNotFound) {
+				return fmt.Errorf("no deleted task #%d (it may be active, or deleted over 7 days ago)", id)
+			}
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Restored #%d %q\n", t.ID, t.Title)
 			return nil
 		},
 	}

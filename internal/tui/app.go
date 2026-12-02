@@ -97,10 +97,8 @@ type Model struct {
 	notifyEnabled bool
 	notifyFn      func(title, body string)
 
-	// Vim chord state ("g" for gg/gt, "d" for dd, "t" for ts/tx). A lone "t"
-	// fires its timer toggle when chordGen's timeout arrives.
+	// Vim chord state ("g" for gg/gt, "d" for dd)
 	pendingKey string
-	chordGen   int
 
 	// Input / modal state
 	mode         InputMode
@@ -127,9 +125,12 @@ type Model struct {
 	prevThemeName string
 
 	// Confirm delete modal
-	deleteKind  string // "task" or "workspace"
+	deleteKind  string // only "workspace": tasks delete right away (u undoes)
 	deleteID    int64
 	deleteLabel string
+
+	// Tasks deleted this session, most recent last; u / :undo restores them.
+	deletedTasks []int64
 
 	// Toast feedback
 	toast     string
@@ -461,9 +462,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case timerTickMsg:
 		return m.handleTimerTick(msg)
 
-	case chordTimeoutMsg:
-		return m.handleChordTimeout(msg)
-
 	case tea.KeyMsg:
 		if msg.String() == "ctrl+c" {
 			return m, tea.Quit
@@ -499,13 +497,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *Model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	k := msg.String()
 
-	// Handle second key of vim two-key chords (gg, gt, dd, ts, tx).
+	// Handle second key of vim two-key chords (gg, gt, dd).
 	if m.pendingKey != "" {
 		prev := m.pendingKey
 		m.pendingKey = ""
-		if prev == "t" {
-			return m.resolveTimerChord(msg)
-		}
 		if prev == "g" && k == "g" {
 			m.moveTop()
 			return m, nil
@@ -570,6 +565,8 @@ func (m *Model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "G":
 		m.moveBottom()
 		return m, nil
+	case "u":
+		return m.actionUndoDelete()
 	case "esc":
 		if m.searchQuery != "" {
 			m.searchQuery = ""
@@ -669,9 +666,9 @@ func (m *Model) updateTasksNormal(k string) (tea.Model, tea.Cmd) {
 	case "b":
 		return m.actionToggleBlockedSelected()
 	case "t":
-		// Wait briefly for ts (stop) / tx (discard); a lone t toggles the timer.
-		m.pendingKey = "t"
-		return m, m.scheduleChordTimeout()
+		return m.actionTimerToggle()
+	case "X":
+		return m.actionTimerDiscard()
 	case "p":
 		return m.actionPomodoro()
 	case "S":
@@ -1092,15 +1089,41 @@ func (m *Model) openDeleteConfirm() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	return m.actionDeleteSelected()
+}
+
+// actionDeleteSelected (dd) deletes the selected task immediately; it is a soft
+// delete, so u / :undo can bring it back.
+func (m *Model) actionDeleteSelected() (tea.Model, tea.Cmd) {
 	t := m.selectedTask()
 	if t == nil {
 		return m, nil
 	}
-	m.deleteKind = "task"
-	m.deleteID = t.ID
-	m.deleteLabel = t.Title
-	m.mode = ModeConfirmDelete
-	return m, nil
+	if err := m.store.DeleteTask(t.ID); err != nil {
+		return m, m.setToast("error", err.Error())
+	}
+	m.deletedTasks = append(m.deletedTasks, t.ID)
+	m.reloadAll()
+	return m, m.setToast("success", fmt.Sprintf("Deleted: %s · u to undo", truncateLine(t.Title, 40)))
+}
+
+// actionUndoDelete (u / :undo) restores the most recently deleted task.
+func (m *Model) actionUndoDelete() (tea.Model, tea.Cmd) {
+	for len(m.deletedTasks) > 0 {
+		id := m.deletedTasks[len(m.deletedTasks)-1]
+		m.deletedTasks = m.deletedTasks[:len(m.deletedTasks)-1]
+		t, err := m.store.RestoreTask(id)
+		if errors.Is(err, store.ErrNotFound) {
+			continue // already restored elsewhere (e.g. the CLI); try the next one
+		}
+		if err != nil {
+			return m, m.setToast("error", err.Error())
+		}
+		m.reloadAll()
+		m.reloadTasks(t.ID)
+		return m, m.setToast("success", "Restored: "+truncateLine(t.Title, 40))
+	}
+	return m, m.setToast("info", "Nothing to undo")
 }
 
 func (m *Model) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -1159,6 +1182,8 @@ func (m *Model) executeCommand(raw string) (tea.Model, tea.Cmd) {
 	case "h", "help":
 		m.mode = ModeHelp
 		return m, nil
+	case "undo", "u":
+		return m.actionUndoDelete()
 	case "history", "hist":
 		m.view = ViewHistory
 		m.reloadHistory()
@@ -1747,19 +1772,12 @@ func (m *Model) updateConfirmDelete(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "y", "enter":
 		m.mode = ModeNormal
-		if m.deleteKind == "workspace" {
-			if err := m.store.DeleteWorkspace(m.deleteID); err != nil {
-				return m, m.setToast("error", err.Error())
-			}
-			m.wsIndex = 0
-			m.reloadAll()
-			return m, m.setToast("success", fmt.Sprintf("Deleted workspace %q (tasks moved to Inbox)", m.deleteLabel))
-		}
-		if err := m.store.DeleteTask(m.deleteID); err != nil {
+		if err := m.store.DeleteWorkspace(m.deleteID); err != nil {
 			return m, m.setToast("error", err.Error())
 		}
+		m.wsIndex = 0
 		m.reloadAll()
-		return m, m.setToast("success", fmt.Sprintf("Deleted task: %s", truncateLine(m.deleteLabel, 40)))
+		return m, m.setToast("success", fmt.Sprintf("Deleted workspace %q (tasks moved to Inbox)", m.deleteLabel))
 	}
 	return m, nil
 }

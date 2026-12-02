@@ -117,6 +117,7 @@ func (m *Model) renderFooter() string {
 			{"a", "add"},
 			{"e", "edit"},
 			{"dd", "delete"},
+			{"u", "undo"},
 			{"s", "start"},
 			{"x", "done"},
 			{"t", "timer"},

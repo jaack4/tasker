@@ -104,6 +104,13 @@ func TestCLIEditAndRemoveFromHistory(t *testing.T) {
 	if hist.CompletedCount != 1 || len(hist.Items) != 1 || hist.Items[0].Task.Title != "kept task" {
 		t.Fatalf("expected only the kept task in history, got %+v", hist)
 	}
+
+	if out := runCLI(t, dbPath, "restore", "1"); !strings.Contains(out, "Restored #1") {
+		t.Fatalf("expected restore output, got %q", out)
+	}
+	if show := runCLI(t, dbPath, "show", "1"); !strings.Contains(show, "#1") {
+		t.Fatalf("expected restored task to show, got:\n%s", show)
+	}
 }
 
 func TestCLITimer(t *testing.T) {

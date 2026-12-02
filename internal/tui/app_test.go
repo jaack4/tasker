@@ -27,13 +27,8 @@ func keyMsg(s string) tea.KeyMsg {
 	}
 }
 
-// pressKey sends a key and, if it left a lone "t" chord pending, fires the
-// chord timeout so the timer toggle happens as it would after the delay.
 func pressKey(m *Model, k string) {
 	m.Update(keyMsg(k))
-	if m.pendingKey == "t" {
-		m.Update(chordTimeoutMsg{gen: m.chordGen})
-	}
 }
 
 func typeString(m *Model, text string) {
@@ -133,15 +128,44 @@ func TestTUIWorkflowsAndHistory(t *testing.T) {
 		t.Fatalf("expected 'Ship docs' created via :add, got %+v", m.tasks)
 	}
 
-	// 7. Vim 'dd' opens delete confirmation and 'y' deletes.
+	// 7. Vim 'dd' deletes right away; 'u' brings it back.
 	m.Update(keyMsg("d"))
 	m.Update(keyMsg("d"))
-	if m.mode != ModeConfirmDelete {
-		t.Fatalf("expected ModeConfirmDelete after dd, got %v", m.mode)
-	}
-	m.Update(keyMsg("y"))
 	if m.mode != ModeNormal || len(m.tasks) != 0 {
-		t.Fatalf("expected task deleted after confirmation, got len=%d mode=%v", len(m.tasks), m.mode)
+		t.Fatalf("expected task deleted without confirmation, got len=%d mode=%v", len(m.tasks), m.mode)
+	}
+	m.Update(keyMsg("u"))
+	if len(m.tasks) != 1 || m.tasks[0].Title != "Ship docs" || m.selectedTask().Title != "Ship docs" {
+		t.Fatalf("expected u to restore and select 'Ship docs', got %+v", m.tasks)
+	}
+	m.Update(keyMsg("u"))
+	if m.toast != "Nothing to undo" {
+		t.Fatalf("expected empty undo stack, got toast %q", m.toast)
+	}
+
+	// :undo works too, and undoes deletes most recent first.
+	m.Update(keyMsg(":"))
+	typeString(m, "add Second")
+	m.Update(keyMsg("enter"))
+	if len(m.tasks) != 2 {
+		t.Fatalf("expected 2 tasks, got %+v", m.tasks)
+	}
+	m.Update(keyMsg("d"))
+	m.Update(keyMsg("d"))
+	m.Update(keyMsg("d"))
+	m.Update(keyMsg("d"))
+	if len(m.tasks) != 0 {
+		t.Fatalf("expected both tasks deleted, got %+v", m.tasks)
+	}
+	m.Update(keyMsg(":"))
+	typeString(m, "undo")
+	m.Update(keyMsg("enter"))
+	if len(m.tasks) != 1 {
+		t.Fatalf("expected :undo to restore one task, got %+v", m.tasks)
+	}
+	m.Update(keyMsg("u"))
+	if len(m.tasks) != 2 {
+		t.Fatalf("expected u to restore the other task, got %+v", m.tasks)
 	}
 }
 
@@ -464,15 +488,11 @@ func TestEditAndDeleteTaskFromHistory(t *testing.T) {
 		t.Fatalf("expected task renamed, got %+v", got)
 	}
 
-	// Delete it from History with dd + confirm.
+	// Delete it from History with dd.
 	m.historyIndex = 0
 	victim := m.selectedTask()
 	m.Update(keyMsg("d"))
 	m.Update(keyMsg("d"))
-	if m.mode != ModeConfirmDelete {
-		t.Fatalf("expected delete confirmation, got %v", m.mode)
-	}
-	m.Update(keyMsg("y"))
 	if len(m.historyData.Items) != 1 || m.historyData.Items[0].Task.ID == victim.ID {
 		t.Fatalf("expected deleted task gone from history, got %+v", m.historyData.Items)
 	}
@@ -481,6 +501,13 @@ func TestEditAndDeleteTaskFromHistory(t *testing.T) {
 	}
 	if _, err := s.GetTask(victim.ID); err == nil {
 		t.Fatalf("expected task %d deleted from store", victim.ID)
+	}
+
+	// u puts it back in History with the counts restored.
+	m.Update(keyMsg("u"))
+	if len(m.historyData.Items) != 2 || m.historyData.CompletedCount != 2 || m.stats.DoneToday != 2 {
+		t.Fatalf("expected task restored to history, got items=%d completed=%d doneToday=%d",
+			len(m.historyData.Items), m.historyData.CompletedCount, m.stats.DoneToday)
 	}
 }
 
@@ -724,16 +751,8 @@ func TestTUITimerChordsAndWorkspaceCycling(t *testing.T) {
 		t.Fatalf("expected [ to wrap back to Work, got %q", m.currentWorkspaceName())
 	}
 
-	// A lone t waits for a possible second key, then starts the stopwatch.
+	// t starts the stopwatch immediately.
 	m.Update(keyMsg("t"))
-	if m.timer != nil || m.pendingKey != "t" {
-		t.Fatalf("expected t to be pending, got timer=%+v pending=%q", m.timer, m.pendingKey)
-	}
-	m.Update(chordTimeoutMsg{gen: m.chordGen - 1}) // stale timeouts are ignored
-	if m.timer != nil {
-		t.Fatalf("stale chord timeout fired the timer")
-	}
-	m.Update(chordTimeoutMsg{gen: m.chordGen})
 	if m.timer == nil || m.timer.TaskID != workTask.ID || !m.timer.Running {
 		t.Fatalf("expected stopwatch on Work task, got %+v", m.timer)
 	}
@@ -749,38 +768,30 @@ func TestTUITimerChordsAndWorkspaceCycling(t *testing.T) {
 		t.Fatalf("expected gt to select the timed Work task, got ws=%q sel=%+v", m.currentWorkspaceName(), m.selectedTask())
 	}
 
-	// ts stops and logs the time.
+	// :timer stop stops and logs the time.
 	now = now.Add(10 * time.Minute)
-	m.Update(keyMsg("t"))
-	m.Update(keyMsg("s"))
-	if m.timer != nil || m.pendingKey != "" {
-		t.Fatalf("expected ts to stop the timer, got %+v", m.timer)
+	m.Update(keyMsg(":"))
+	typeString(m, "timer stop")
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.timer != nil {
+		t.Fatalf("expected :timer stop to stop the timer, got %+v", m.timer)
 	}
 	if got := m.tasks[0].Tracked(); got != 10*time.Minute {
-		t.Fatalf("tracked after ts = %v, want 10m", got)
+		t.Fatalf("tracked after stop = %v, want 10m", got)
 	}
 
-	// tx discards the session: tracked time is unchanged.
-	pressKey(m, "t")
-	now = now.Add(5 * time.Minute)
+	// X discards the session: tracked time is unchanged.
 	m.Update(keyMsg("t"))
-	m.Update(keyMsg("x"))
+	now = now.Add(5 * time.Minute)
+	m.Update(keyMsg("X"))
 	if m.timer != nil {
-		t.Fatalf("expected tx to discard the timer, got %+v", m.timer)
+		t.Fatalf("expected X to discard the timer, got %+v", m.timer)
 	}
 	if got := m.tasks[0].Tracked(); got != 10*time.Minute {
-		t.Fatalf("tracked after tx = %v, want 10m", got)
+		t.Fatalf("tracked after X = %v, want 10m", got)
 	}
 	if m.tasks[0].Status != model.StatusInProgress {
-		t.Fatalf("tx must not toggle Done, got %s", m.tasks[0].Status)
-	}
-
-	// t followed by another key toggles the timer, then handles that key.
-	m.Update(keyMsg("]")) // All
-	m.Update(keyMsg("t"))
-	m.Update(keyMsg("j"))
-	if m.timer == nil || m.timer.TaskID != m.tasks[0].ID || m.taskIndex != 1 {
-		t.Fatalf("expected timer on first task and selection moved down, got timer=%+v idx=%d", m.timer, m.taskIndex)
+		t.Fatalf("X must not toggle Done, got %s", m.tasks[0].Status)
 	}
 	_ = inboxTask
 

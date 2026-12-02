@@ -23,46 +23,6 @@ type timerTickMsg struct {
 	gen int
 }
 
-// chordTimeout is how long a lone "t" waits for a second key (ts / tx) before
-// it toggles the timer.
-const chordTimeout = 400 * time.Millisecond
-
-type chordTimeoutMsg struct {
-	gen int
-}
-
-func (m *Model) scheduleChordTimeout() tea.Cmd {
-	m.chordGen++
-	gen := m.chordGen
-	return tea.Tick(chordTimeout, func(time.Time) tea.Msg { return chordTimeoutMsg{gen: gen} })
-}
-
-// handleChordTimeout fires a pending lone "t" once no second key arrived in time.
-func (m *Model) handleChordTimeout(msg chordTimeoutMsg) (tea.Model, tea.Cmd) {
-	if msg.gen != m.chordGen || m.pendingKey != "t" {
-		return m, nil
-	}
-	m.pendingKey = ""
-	return m.actionTimerToggle()
-}
-
-// resolveTimerChord handles the key after a pending "t": ts stops the timer,
-// tx discards it, Esc cancels, and anything else toggles the timer before
-// being handled as a normal key.
-func (m *Model) resolveTimerChord(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "s":
-		return m.actionTimerStop()
-	case "x":
-		return m.actionTimerDiscard()
-	case "esc":
-		return m, nil
-	}
-	_, toggleCmd := m.actionTimerToggle()
-	_, keyCmd := m.updateNormal(msg)
-	return m, tea.Batch(toggleCmd, keyCmd)
-}
-
 // actionJumpToTimedTask (gt) selects the task the timer is running on, switching
 // to the Tasks view and to its workspace (and clearing search) if it is hidden.
 func (m *Model) actionJumpToTimedTask() (tea.Model, tea.Cmd) {

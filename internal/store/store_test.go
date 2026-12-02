@@ -444,7 +444,7 @@ func TestTimerSwitchCompleteAndDelete(t *testing.T) {
 		t.Fatalf("B tracked = %v, want 20m", got.Tracked())
 	}
 
-	// Deleting a timed task removes its timer.
+	// Deleting a timed task stops its timer.
 	if _, err := s.StartTimer(a.ID, model.TimerStopwatch, model.PomodoroConfig{}); err != nil {
 		t.Fatalf("restart A: %v", err)
 	}
@@ -453,6 +453,84 @@ func TestTimerSwitchCompleteAndDelete(t *testing.T) {
 	}
 	if tm, err := s.GetTimer(); err != nil || tm != nil {
 		t.Fatalf("expected timer gone with its task, got %+v (%v)", tm, err)
+	}
+}
+
+func TestDeleteRestoreAndPurge(t *testing.T) {
+	s := openTestStore(t)
+	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.Local)
+	s.SetClock(func() time.Time { return now })
+	today := localDateOf(now)
+
+	task, _ := s.CreateTask(0, "Doomed", "", model.PriorityMedium, model.StatusTodo)
+	if _, err := s.StartTimer(task.ID, model.TimerStopwatch, model.PomodoroConfig{}); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	now = now.Add(15 * time.Minute)
+	if _, err := s.SetTaskStatus(task.ID, model.StatusDone); err != nil {
+		t.Fatalf("done: %v", err)
+	}
+
+	if err := s.DeleteTask(task.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if err := s.DeleteTask(task.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second delete err = %v, want ErrNotFound", err)
+	}
+	if _, err := s.GetTask(task.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("GetTask after delete err = %v, want ErrNotFound", err)
+	}
+	if tasks, _ := s.ListTasks(model.TaskFilter{IncludeCompleted: true}); len(tasks) != 0 {
+		t.Fatalf("expected deleted task hidden from lists, got %+v", tasks)
+	}
+	if st, _ := s.GetStats(today); st.TotalDone != 0 || st.DoneToday != 0 {
+		t.Fatalf("expected deleted task out of stats, got %+v", st)
+	}
+	if h, _ := s.GetDayHistory(today, 0, false); len(h.Items) != 0 {
+		t.Fatalf("expected deleted task out of history, got %+v", h.Items)
+	}
+	if secs, _ := s.TrackedOnDate(today, 0); secs != 0 {
+		t.Fatalf("expected deleted task's time out of daily total, got %ds", secs)
+	}
+	if ws, _ := s.ListWorkspaces(); ws[0].DoneCount != 0 {
+		t.Fatalf("expected deleted task out of workspace counts, got %+v", ws[0])
+	}
+
+	restored, err := s.RestoreTask(task.ID)
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if restored.Status != model.StatusDone || restored.Tracked() != 15*time.Minute {
+		t.Fatalf("expected status and tracked time intact, got %s / %v", restored.Status, restored.Tracked())
+	}
+	if h, _ := s.GetDayHistory(today, 0, false); len(h.Items) != 1 {
+		t.Fatalf("expected restored task back in history, got %+v", h.Items)
+	}
+	if _, err := s.RestoreTask(task.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("restoring an active task err = %v, want ErrNotFound", err)
+	}
+
+	// Purging only removes tasks deleted before the cutoff.
+	if err := s.DeleteTask(task.ID); err != nil {
+		t.Fatalf("delete again: %v", err)
+	}
+	if err := s.purgeDeletedTasks(now.Add(-time.Minute)); err != nil {
+		t.Fatalf("purge: %v", err)
+	}
+	var n int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE id = ?`, task.ID).Scan(&n)
+	if n != 1 {
+		t.Fatalf("expected recently deleted task kept, got %d rows", n)
+	}
+	if err := s.purgeDeletedTasks(now.Add(DeletedTaskRetention + time.Minute)); err != nil {
+		t.Fatalf("purge: %v", err)
+	}
+	if _, err := s.RestoreTask(task.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("restore after purge err = %v, want ErrNotFound", err)
+	}
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM time_entries WHERE task_id = ?`, task.ID).Scan(&n)
+	if n != 0 {
+		t.Fatalf("expected purge to drop logged time, got %d entries", n)
 	}
 }
 

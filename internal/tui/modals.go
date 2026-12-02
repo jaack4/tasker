@@ -286,12 +286,8 @@ func (m *Model) renderThemePickerModal() string {
 func (m *Model) renderConfirmDeleteModal() string {
 	boxW := min(54, max(38, m.width-8))
 
-	title := "Delete Task?"
-	extra := "This permanently removes the task and its history."
-	if m.deleteKind == "workspace" {
-		title = "Delete Workspace?"
-		extra = "Existing tasks in this workspace will be moved to Inbox."
-	}
+	title := "Delete Workspace?"
+	extra := "Existing tasks in this workspace will be moved to Inbox."
 
 	lines := []string{
 		lipgloss.NewStyle().Bold(true).Foreground(colorDanger).MarginBottom(1).Render(title),
@@ -333,13 +329,13 @@ func (m *Model) renderHelpModal() string {
 			{"s / b", "Start / toggle blocked"},
 			{"x / Space", "Toggle Done"},
 			{"S / 1-4", "Pick status / P1..P4"},
-			{"m / dd", "Move ws / delete"},
-			{"c", "Show/hide completed"},
+			{"dd / u", "Delete / undo delete"},
+			{"m / c", "Move ws / show done"},
 		}),
 		section("Timer", [][2]string{
 			{"t", "Stopwatch / pause-resume"},
 			{"p", "Pomodoro / pause-resume"},
-			{"ts / tx", "Stop / discard timer"},
+			{"X", "Discard timer"},
 			{"gt", "Jump to timed task"},
 		}),
 	}, "\n"))

@@ -403,7 +403,7 @@ func (s *Store) TrackedOnDate(localDate string, workspaceID int64) (int64, error
 		SELECT COALESCE(SUM(te.seconds), 0)
 		FROM time_entries te
 		JOIN tasks t ON t.id = te.task_id
-		WHERE te.local_date = ?`
+		WHERE te.local_date = ? AND t.deleted_at IS NULL`
 	args := []any{localDate}
 	if workspaceID > 0 {
 		query += " AND t.workspace_id = ?"
