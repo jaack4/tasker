@@ -92,6 +92,7 @@ func (m *Model) renderFooter() string {
 			{"a", "new ws"},
 			{"r", "rename"},
 			{"dd", "delete"},
+			{"B", "hide"},
 			{"H", "history"},
 			{"?", "help"},
 		})
@@ -131,9 +132,12 @@ func (m *Model) renderTasksView() string {
 		bodyH = 6
 	}
 
-	sidebarW := 24
-	if m.width < 80 {
-		sidebarW = 18
+	sidebarW := 0
+	if m.sidebarVisible() {
+		sidebarW = 24
+		if m.width < 80 {
+			sidebarW = 18
+		}
 	}
 	showDetail := m.showDetail && m.width >= 102
 	detailW := 0
@@ -147,16 +151,15 @@ func (m *Model) renderTasksView() string {
 		tasksW = m.width - sidebarW
 	}
 
-	sidebar := m.renderSidebarPane(sidebarW, bodyH)
-	tasksPane := m.renderTaskListPane(tasksW, bodyH)
-
-	var body string
-	if showDetail {
-		detailPane := m.renderTaskDetailPane(detailW, bodyH, m.selectedTask(), m.selectedEvents)
-		body = lipgloss.JoinHorizontal(lipgloss.Top, sidebar, tasksPane, detailPane)
-	} else {
-		body = lipgloss.JoinHorizontal(lipgloss.Top, sidebar, tasksPane)
+	var panes []string
+	if sidebarW > 0 {
+		panes = append(panes, m.renderSidebarPane(sidebarW, bodyH))
 	}
+	panes = append(panes, m.renderTaskListPane(tasksW, bodyH))
+	if showDetail {
+		panes = append(panes, m.renderTaskDetailPane(detailW, bodyH, m.selectedTask(), m.selectedEvents))
+	}
+	body := lipgloss.JoinHorizontal(lipgloss.Top, panes...)
 
 	return lipgloss.JoinVertical(lipgloss.Left, header, body, footer)
 }

@@ -72,6 +72,7 @@ type Model struct {
 	showCompleted      bool
 	showDetail         bool
 	workspaceBadgeLeft bool
+	sidebarCollapsed   bool
 	searchQuery        string
 	selectedEvents     []model.TaskEvent
 
@@ -179,6 +180,9 @@ func NewModel(s *store.Store) *Model {
 	}
 	if savedPos, err := s.GetSetting("workspace_badge_pos"); err == nil && strings.EqualFold(savedPos, "left") {
 		m.workspaceBadgeLeft = true
+	}
+	if v, err := s.GetSetting("sidebar_collapsed"); err == nil && v == "1" {
+		m.sidebarCollapsed = true
 	}
 	return m
 }
@@ -518,6 +522,8 @@ func (m *Model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "L":
 		return m.setWorkspaceBadgeLeft(!m.workspaceBadgeLeft)
+	case "B":
+		return m.setSidebarCollapsed(!m.sidebarCollapsed)
 	case "g":
 		m.pendingKey = "g"
 		return m, nil
@@ -1197,6 +1203,17 @@ func (m *Model) executeCommand(raw string) (tea.Model, tea.Cmd) {
 		}
 		_ = m.store.SetSetting("theme", t.Name)
 		return m, m.setToast("success", "Theme: "+t.Label)
+	case "sidebar", "sb":
+		switch strings.ToLower(arg) {
+		case "", "toggle":
+			return m.setSidebarCollapsed(!m.sidebarCollapsed)
+		case "hide", "off", "collapse":
+			return m.setSidebarCollapsed(true)
+		case "show", "on", "expand":
+			return m.setSidebarCollapsed(false)
+		default:
+			return m, m.setToast("error", "Usage: :sidebar [show|hide]")
+		}
 	case "ws-left":
 		return m.setWorkspaceBadgeLeft(true)
 	case "ws-right":
@@ -1539,6 +1556,30 @@ func (m *Model) setWorkspaceBadgeLeft(left bool) (tea.Model, tea.Cmd) {
 	}
 	_ = m.store.SetSetting("workspace_badge_pos", pos)
 	return m, m.setToast("info", "Workspace badge position: "+pos)
+}
+
+// setSidebarCollapsed hides or shows the workspace sidebar and persists the choice.
+// While collapsed, the sidebar still appears temporarily whenever it has focus
+// (h / Tab), so workspaces remain reachable.
+func (m *Model) setSidebarCollapsed(collapsed bool) (tea.Model, tea.Cmd) {
+	m.sidebarCollapsed = collapsed
+	val := "0"
+	if collapsed {
+		val = "1"
+		if m.focus == FocusSidebar {
+			m.focus = FocusTasks
+		}
+	}
+	_ = m.store.SetSetting("sidebar_collapsed", val)
+	if collapsed {
+		return m, m.setToast("info", "Sidebar hidden (B or h to show)")
+	}
+	return m, m.setToast("info", "Sidebar shown")
+}
+
+// sidebarVisible reports whether the workspace sidebar is drawn in the Tasks view.
+func (m *Model) sidebarVisible() bool {
+	return !m.sidebarCollapsed || m.focus == FocusSidebar
 }
 
 func (m *Model) maxWorkspaceBadgeWidth() int {

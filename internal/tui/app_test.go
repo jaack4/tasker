@@ -336,3 +336,63 @@ func TestWorkspaceBadgeLeftRightOption(t *testing.T) {
 		t.Fatalf("expected NewModel to restore workspaceBadgeLeft=true")
 	}
 }
+
+func TestSidebarCollapseToggle(t *testing.T) {
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+
+	_, _ = s.CreateWorkspace("Sidequests", "")
+
+	m := NewModel(s)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+
+	if !strings.Contains(m.View(), "WORKSPACES") {
+		t.Fatalf("expected sidebar visible by default")
+	}
+
+	// B collapses and persists.
+	m.Update(keyMsg("B"))
+	if !m.sidebarCollapsed {
+		t.Fatalf("expected sidebarCollapsed=true after B")
+	}
+	if v, _ := s.GetSetting("sidebar_collapsed"); v != "1" {
+		t.Fatalf("expected saved sidebar_collapsed=1, got %q", v)
+	}
+	out := m.View()
+	if strings.Contains(out, "WORKSPACES") {
+		t.Fatalf("expected sidebar hidden after B")
+	}
+	if gotW := lipgloss.Width(out); gotW > 120 {
+		t.Fatalf("collapsed view overflowed width: %d", gotW)
+	}
+
+	// h peeks the sidebar open without changing the saved preference.
+	m.Update(keyMsg("h"))
+	if !strings.Contains(m.View(), "WORKSPACES") {
+		t.Fatalf("expected sidebar to peek open while focused")
+	}
+	m.Update(keyMsg("l"))
+	if strings.Contains(m.View(), "WORKSPACES") {
+		t.Fatalf("expected sidebar to hide again after leaving it")
+	}
+
+	// Collapsed state is restored on startup.
+	m2 := NewModel(s)
+	if !m2.sidebarCollapsed {
+		t.Fatalf("expected NewModel to restore sidebarCollapsed=true")
+	}
+
+	// :sidebar show expands it again.
+	m.Update(keyMsg(":"))
+	typeString(m, "sidebar show")
+	m.Update(keyMsg("enter"))
+	if m.sidebarCollapsed {
+		t.Fatalf("expected :sidebar show to expand the sidebar")
+	}
+	if v, _ := s.GetSetting("sidebar_collapsed"); v != "0" {
+		t.Fatalf("expected saved sidebar_collapsed=0, got %q", v)
+	}
+}

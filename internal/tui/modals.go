@@ -343,6 +343,7 @@ func (m *Model) renderHelpModal() string {
 			{"W", "New workspace"},
 			{"a / r", "Add / rename (sidebar)"},
 			{"dd", "Delete (sidebar)"},
+			{"B", "Hide / show sidebar"},
 		}),
 		section("History (Day by Day)", [][2]string{
 			{"H", "Toggle History view"},
