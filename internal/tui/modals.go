@@ -329,7 +329,7 @@ func (m *Model) renderHelpModal() string {
 			{"s / b", "Start / toggle blocked"},
 			{"x / Space", "Toggle Done"},
 			{"S / 1-4", "Pick status / P1..P4"},
-			{"dd / u", "Delete / undo delete"},
+			{"dd / u", "Delete / undo"},
 			{"m / c", "Move ws / show done"},
 		}),
 		section("Timer", [][2]string{

@@ -128,7 +128,9 @@ func TestTUIWorkflowsAndHistory(t *testing.T) {
 		t.Fatalf("expected 'Ship docs' created via :add, got %+v", m.tasks)
 	}
 
-	// 7. Vim 'dd' deletes right away; 'u' brings it back.
+	// 7. Vim 'dd' deletes right away; 'u' brings it back. (Forget the status
+	// changes above so the undo stack starts empty.)
+	m.undoStack = nil
 	m.Update(keyMsg("d"))
 	m.Update(keyMsg("d"))
 	if m.mode != ModeNormal || len(m.tasks) != 0 {
@@ -166,6 +168,31 @@ func TestTUIWorkflowsAndHistory(t *testing.T) {
 	m.Update(keyMsg("u"))
 	if len(m.tasks) != 2 {
 		t.Fatalf("expected u to restore the other task, got %+v", m.tasks)
+	}
+
+	// Completing a task hides it; u brings it back with its old status, and
+	// undoes changes newest first alongside deletes.
+	m.Update(keyMsg("s"))
+	started := m.selectedTask().Title
+	m.Update(keyMsg("x"))
+	if len(m.tasks) != 1 || !strings.Contains(m.toast, "u to undo") {
+		t.Fatalf("expected completed task hidden with an undo hint, got %+v toast %q", m.tasks, m.toast)
+	}
+	m.Update(keyMsg("d"))
+	m.Update(keyMsg("d"))
+	if len(m.tasks) != 0 {
+		t.Fatalf("expected remaining task deleted, got %+v", m.tasks)
+	}
+	m.Update(keyMsg("u")) // undoes the delete
+	m.Update(keyMsg("u")) // undoes the completion
+	if len(m.tasks) != 2 {
+		t.Fatalf("expected both tasks back, got %+v", m.tasks)
+	}
+	if sel := m.selectedTask(); sel.Title != started || sel.Status != model.StatusInProgress {
+		t.Fatalf("expected %q selected and In Progress again, got %+v", started, sel)
+	}
+	if m.stats.DoneToday != 1 { // only "Build Go TUI" from step 3
+		t.Fatalf("DoneToday = %d, want 1", m.stats.DoneToday)
 	}
 }
 

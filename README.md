@@ -145,7 +145,7 @@ tasker ws rm Labs                # Safely moves tasks back to Inbox
 | `1` / `2` / `3` / `4` | Set priority (`P1` Urgent, `P2` High, `P3` Medium, `P4` Low) |
 | `m` | Move task to another workspace |
 | `dd` | Delete selected task right away, or workspace (with confirmation) |
-| `u` / `:undo` | Undo the last task delete (repeat to undo earlier ones) |
+| `u` / `:undo` | Undo the last task delete or status change, e.g. an accidental `x` (repeat to undo earlier ones). Undoing a completion restores the old status, drops it from history and brings back a timer it stopped |
 | `c` | Show / hide completed & cancelled tasks |
 | `W` | Create a new workspace from anywhere |
 | `r` | Rename / recolor workspace (in sidebar) |

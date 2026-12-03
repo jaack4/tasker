@@ -129,8 +129,9 @@ type Model struct {
 	deleteID    int64
 	deleteLabel string
 
-	// Tasks deleted this session, most recent last; u / :undo restores them.
-	deletedTasks []int64
+	// Undoable task changes made this session, most recent last; u / :undo
+	// reverts them one at a time.
+	undoStack []undoEntry
 
 	// Toast feedback
 	toast     string
@@ -566,7 +567,7 @@ func (m *Model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.moveBottom()
 		return m, nil
 	case "u":
-		return m.actionUndoDelete()
+		return m.actionUndo()
 	case "esc":
 		if m.searchQuery != "" {
 			m.searchQuery = ""
@@ -953,7 +954,7 @@ func (m *Model) actionStartSelected() (tea.Model, tea.Cmd) {
 	if t.Status == model.StatusInProgress {
 		return m, m.setToast("info", fmt.Sprintf("Already in progress: %s", truncateLine(t.Title, 40)))
 	}
-	updated, err := m.store.SetTaskStatus(t.ID, model.StatusInProgress)
+	updated, err := m.changeStatus(t.ID, model.StatusInProgress)
 	if err != nil {
 		return m, m.setToast("error", err.Error())
 	}
@@ -969,13 +970,17 @@ func (m *Model) actionToggleDoneSelected() (tea.Model, tea.Cmd) {
 	if t == nil {
 		return m, nil
 	}
-	updated, err := m.store.ToggleTaskDone(t.ID)
+	next := model.StatusDone
+	if t.Status == model.StatusDone {
+		next = model.StatusTodo
+	}
+	updated, err := m.changeStatus(t.ID, next)
 	if err != nil {
 		return m, m.setToast("error", err.Error())
 	}
 	m.reloadAll()
 	if updated.Status == model.StatusDone {
-		return m, m.setToast("success", fmt.Sprintf("✓ Completed: %s", truncateLine(updated.Title, 42)))
+		return m, m.setToast("success", fmt.Sprintf("✓ Completed: %s · u to undo", truncateLine(updated.Title, 36)))
 	}
 	return m, m.setToast("info", fmt.Sprintf("↺ Reopened: %s", truncateLine(updated.Title, 42)))
 }
@@ -989,7 +994,7 @@ func (m *Model) actionToggleBlockedSelected() (tea.Model, tea.Cmd) {
 	if t.Status == model.StatusBlocked {
 		next = model.StatusTodo
 	}
-	updated, err := m.store.SetTaskStatus(t.ID, next)
+	updated, err := m.changeStatus(t.ID, next)
 	if err != nil {
 		return m, m.setToast("error", err.Error())
 	}
@@ -1102,25 +1107,65 @@ func (m *Model) actionDeleteSelected() (tea.Model, tea.Cmd) {
 	if err := m.store.DeleteTask(t.ID); err != nil {
 		return m, m.setToast("error", err.Error())
 	}
-	m.deletedTasks = append(m.deletedTasks, t.ID)
+	m.pushUndo(undoEntry{deletedTaskID: t.ID})
 	m.reloadAll()
 	return m, m.setToast("success", fmt.Sprintf("Deleted: %s · u to undo", truncateLine(t.Title, 40)))
 }
 
-// actionUndoDelete (u / :undo) restores the most recently deleted task.
-func (m *Model) actionUndoDelete() (tea.Model, tea.Cmd) {
-	for len(m.deletedTasks) > 0 {
-		id := m.deletedTasks[len(m.deletedTasks)-1]
-		m.deletedTasks = m.deletedTasks[:len(m.deletedTasks)-1]
-		t, err := m.store.RestoreTask(id)
+// undoEntry is one change u / :undo can revert: a task delete or a status change.
+type undoEntry struct {
+	deletedTaskID int64
+	status        *store.StatusUndo
+}
+
+// maxUndo caps how many changes a session remembers.
+const maxUndo = 100
+
+func (m *Model) pushUndo(e undoEntry) {
+	m.undoStack = append(m.undoStack, e)
+	if len(m.undoStack) > maxUndo {
+		m.undoStack = m.undoStack[len(m.undoStack)-maxUndo:]
+	}
+}
+
+// changeStatus sets a task's status and remembers the change so u can undo it.
+func (m *Model) changeStatus(id int64, st model.Status) (*model.Task, error) {
+	updated, undo, err := m.store.ChangeTaskStatus(id, st)
+	if err != nil {
+		return nil, err
+	}
+	if undo != nil {
+		m.pushUndo(undoEntry{status: undo})
+	}
+	return updated, nil
+}
+
+// actionUndo (u / :undo) reverts the most recent delete or status change.
+// Entries that no longer apply (the task changed again or was restored
+// elsewhere, e.g. from the CLI) are skipped.
+func (m *Model) actionUndo() (tea.Model, tea.Cmd) {
+	for len(m.undoStack) > 0 {
+		e := m.undoStack[len(m.undoStack)-1]
+		m.undoStack = m.undoStack[:len(m.undoStack)-1]
+
+		var t *model.Task
+		var err error
+		if e.status != nil {
+			t, err = m.store.UndoStatusChange(*e.status)
+		} else {
+			t, err = m.store.RestoreTask(e.deletedTaskID)
+		}
 		if errors.Is(err, store.ErrNotFound) {
-			continue // already restored elsewhere (e.g. the CLI); try the next one
+			continue
 		}
 		if err != nil {
 			return m, m.setToast("error", err.Error())
 		}
 		m.reloadAll()
 		m.reloadTasks(t.ID)
+		if e.status != nil {
+			return m, m.setToast("success", fmt.Sprintf("Undone: %s back to %s", truncateLine(t.Title, 36), t.Status.Label()))
+		}
 		return m, m.setToast("success", "Restored: "+truncateLine(t.Title, 40))
 	}
 	return m, m.setToast("info", "Nothing to undo")
@@ -1183,7 +1228,7 @@ func (m *Model) executeCommand(raw string) (tea.Model, tea.Cmd) {
 		m.mode = ModeHelp
 		return m, nil
 	case "undo", "u":
-		return m.actionUndoDelete()
+		return m.actionUndo()
 	case "history", "hist":
 		m.view = ViewHistory
 		m.reloadHistory()
@@ -1581,7 +1626,8 @@ func (m *Model) updateStatusPicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if t == nil {
 			return m, nil
 		}
-		updated, err := m.store.SetTaskStatus(t.ID, st)
+		prev := t.Status
+		updated, err := m.changeStatus(t.ID, st)
 		if err != nil {
 			return m, m.setToast("error", err.Error())
 		}
@@ -1589,11 +1635,14 @@ func (m *Model) updateStatusPicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.view == ViewTasks {
 			m.reloadTasks(updated.ID)
 		}
-		kind := "info"
+		kind, hint := "info", ""
 		if st == model.StatusDone {
 			kind = "success"
 		}
-		return m, m.setToast(kind, fmt.Sprintf("%s %s: %s", st.Icon(), st.Label(), truncateLine(updated.Title, 38)))
+		if !st.IsActive() && prev != st {
+			hint = " · u to undo" // the task drops out of the list, so say how to get it back
+		}
+		return m, m.setToast(kind, fmt.Sprintf("%s %s: %s%s", st.Icon(), st.Label(), truncateLine(updated.Title, 34), hint))
 	}
 
 	switch k {
