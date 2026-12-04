@@ -17,12 +17,14 @@ import (
 	"github.com/jaack4/tasker/internal/store"
 )
 
-// ViewMode switches between the main Tasks/Workspaces view and the History day-by-day view.
+// ViewMode switches between the main Tasks/Workspaces view, the Notes view, and
+// the History day-by-day view.
 type ViewMode int
 
 const (
 	ViewTasks ViewMode = iota
 	ViewHistory
+	ViewNotes
 )
 
 // PaneFocus tracks which pane is focused in ViewTasks.
@@ -47,6 +49,7 @@ const (
 	ModeThemePicker
 	ModeConfirmDelete
 	ModeHelp
+	ModeNoteForm
 )
 
 type toastClearMsg struct {
@@ -77,6 +80,11 @@ type Model struct {
 	proMode            bool
 	searchQuery        string
 	selectedEvents     []model.TaskEvent
+
+	// Notes view state (shares the workspace sidebar and search query with Tasks)
+	notes      []model.Note
+	noteIndex  int
+	noteScroll int
 
 	// History view state
 	historyDate          time.Time
@@ -114,6 +122,12 @@ type Model struct {
 	formStatus       model.Status
 	formWorkspaceIdx int // index into m.workspaces
 
+	// Note add/edit form
+	editingNoteID int64 // 0 = creating new note
+	noteFormFocus int   // 0=body, 1=workspace
+	noteFormWsIdx int   // index into m.workspaces
+	noteBodyInput textarea.Model
+
 	// Workspace add/rename form
 	editingWsID int64 // 0 = creating new workspace
 	wsNameInput textinput.Model
@@ -150,7 +164,7 @@ func NewModel(s *store.Store) *Model {
 
 	cmdIn := textinput.New()
 	cmdIn.Prompt = ":"
-	cmdIn.Placeholder = "command (add, ws, pomo 50/10, timer stop, date 3d, theme, q)"
+	cmdIn.Placeholder = "command (add, note, ws, pomo 50/10, timer stop, date 3d, theme, q)"
 	cmdIn.CharLimit = 200
 
 	titleIn := textinput.New()
@@ -161,6 +175,11 @@ func NewModel(s *store.Store) *Model {
 	notesIn.Placeholder = "Optional notes, links, or context..."
 	notesIn.SetHeight(5)
 	notesIn.ShowLineNumbers = false
+
+	noteBodyIn := textarea.New()
+	noteBodyIn.Placeholder = "Anything worth keeping: an idea, a link, a snippet..."
+	noteBodyIn.ShowLineNumbers = false
+	noteBodyIn.SetHeight(8)
 
 	wsNameIn := textinput.New()
 	wsNameIn.Placeholder = "Workspace name (e.g. Work, Personal, Side Project)"
@@ -183,6 +202,7 @@ func NewModel(s *store.Store) *Model {
 		commandInput:         cmdIn,
 		titleInput:           titleIn,
 		notesInput:           notesIn,
+		noteBodyInput:        noteBodyIn,
 		wsNameInput:          wsNameIn,
 		nowFn:                time.Now,
 		notifyEnabled:        true,
@@ -287,6 +307,7 @@ func (m *Model) reloadAll() {
 		m.timer = t
 	}
 	m.reloadTasks(0)
+	m.reloadNotes(0)
 	m.reloadHistory()
 	m.reloadStats()
 }
@@ -451,6 +472,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		m.ensureTaskScroll()
+		m.ensureNoteScroll()
 		m.ensureHistoryScroll()
 		return m, nil
 
@@ -474,6 +496,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateCommand(msg)
 		case ModeTaskForm:
 			return m.updateTaskForm(msg)
+		case ModeNoteForm:
+			return m.updateNoteForm(msg)
 		case ModeWorkspaceForm:
 			return m.updateWorkspaceForm(msg)
 		case ModeStatusPicker:
@@ -526,6 +550,10 @@ func (m *Model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.view = ViewTasks
 		}
 		m.mode = ModeSearch
+		m.searchInput.Placeholder = "search tasks..."
+		if m.view == ViewNotes {
+			m.searchInput.Placeholder = "search notes..."
+		}
 		m.searchInput.SetValue(m.searchQuery)
 		m.searchInput.CursorEnd()
 		m.searchInput.Focus()
@@ -536,12 +564,17 @@ func (m *Model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.commandInput.Focus()
 		return m, textinput.Blink
 	case "H":
-		if m.view == ViewTasks {
-			m.view = ViewHistory
-			m.reloadHistory()
+		if m.view == ViewHistory {
+			m.setView(ViewTasks)
 		} else {
-			m.view = ViewTasks
-			m.reloadTasks(0)
+			m.setView(ViewHistory)
+		}
+		return m, nil
+	case "N":
+		if m.view == ViewNotes {
+			m.setView(ViewTasks)
+		} else {
+			m.setView(ViewNotes)
 		}
 		return m, nil
 	case "i":
@@ -572,17 +605,20 @@ func (m *Model) updateNormal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.searchQuery != "" {
 			m.searchQuery = ""
 			m.reloadTasks(0)
+			m.reloadNotes(0)
 			return m, m.setToast("info", "Cleared search filter")
 		}
-		if m.view == ViewHistory {
-			m.view = ViewTasks
-			m.reloadTasks(0)
+		if m.view != ViewTasks {
+			m.setView(ViewTasks)
 		}
 		return m, nil
 	}
 
-	if m.view == ViewHistory {
+	switch m.view {
+	case ViewHistory:
 		return m.updateHistoryNormal(k)
+	case ViewNotes:
+		return m.updateNotesNormal(k)
 	}
 	return m.updateTasksNormal(k)
 }
@@ -849,11 +885,14 @@ func (m *Model) moveDown(delta int) {
 		return
 	}
 	if m.focus == FocusSidebar {
-		maxIdx := len(m.workspaces)
-		m.wsIndex = min(maxIdx, m.wsIndex+delta)
-		m.taskIndex = 0
-		m.taskScroll = 0
-		m.reloadTasks(0)
+		m.selectWorkspace(min(len(m.workspaces), m.wsIndex+delta))
+		return
+	}
+	if m.view == ViewNotes {
+		if len(m.notes) > 0 {
+			m.noteIndex = min(len(m.notes)-1, m.noteIndex+delta)
+			m.ensureNoteScroll()
+		}
 		return
 	}
 	if len(m.tasks) == 0 {
@@ -878,10 +917,12 @@ func (m *Model) moveUp(delta int) {
 		return
 	}
 	if m.focus == FocusSidebar {
-		m.wsIndex = max(0, m.wsIndex-delta)
-		m.taskIndex = 0
-		m.taskScroll = 0
-		m.reloadTasks(0)
+		m.selectWorkspace(max(0, m.wsIndex-delta))
+		return
+	}
+	if m.view == ViewNotes {
+		m.noteIndex = max(0, m.noteIndex-delta)
+		m.ensureNoteScroll()
 		return
 	}
 	if len(m.tasks) == 0 {
@@ -896,10 +937,17 @@ func (m *Model) moveUp(delta int) {
 // around and including the virtual "All" entry at index 0.
 func (m *Model) cycleWorkspace(delta int) {
 	n := len(m.workspaces) + 1
-	m.wsIndex = ((m.wsIndex+delta)%n + n) % n
-	m.taskIndex = 0
-	m.taskScroll = 0
+	m.selectWorkspace(((m.wsIndex+delta)%n + n) % n)
+}
+
+// selectWorkspace switches the sidebar selection (0 == "All") and reloads the
+// task and note lists from the top.
+func (m *Model) selectWorkspace(idx int) {
+	m.wsIndex = idx
+	m.taskIndex, m.taskScroll = 0, 0
+	m.noteIndex, m.noteScroll = 0, 0
 	m.reloadTasks(0)
+	m.reloadNotes(0)
 }
 
 func (m *Model) moveTop() {
@@ -910,10 +958,11 @@ func (m *Model) moveTop() {
 		return
 	}
 	if m.focus == FocusSidebar {
-		m.wsIndex = 0
-		m.taskIndex = 0
-		m.taskScroll = 0
-		m.reloadTasks(0)
+		m.selectWorkspace(0)
+		return
+	}
+	if m.view == ViewNotes {
+		m.noteIndex, m.noteScroll = 0, 0
 		return
 	}
 	m.taskIndex = 0
@@ -931,10 +980,14 @@ func (m *Model) moveBottom() {
 		return
 	}
 	if m.focus == FocusSidebar {
-		m.wsIndex = len(m.workspaces)
-		m.taskIndex = 0
-		m.taskScroll = 0
-		m.reloadTasks(0)
+		m.selectWorkspace(len(m.workspaces))
+		return
+	}
+	if m.view == ViewNotes {
+		if len(m.notes) > 0 {
+			m.noteIndex = len(m.notes) - 1
+			m.ensureNoteScroll()
+		}
 		return
 	}
 	if len(m.tasks) > 0 {
@@ -1079,7 +1132,7 @@ func (m *Model) openWorkspaceForm(existing *model.Workspace) {
 }
 
 func (m *Model) openDeleteConfirm() (tea.Model, tea.Cmd) {
-	if m.view == ViewTasks && m.focus == FocusSidebar {
+	if m.view != ViewHistory && m.focus == FocusSidebar {
 		if m.wsIndex == 0 {
 			return m, m.setToast("info", `"All" cannot be deleted`)
 		}
@@ -1093,7 +1146,9 @@ func (m *Model) openDeleteConfirm() (tea.Model, tea.Cmd) {
 		m.mode = ModeConfirmDelete
 		return m, nil
 	}
-
+	if m.view == ViewNotes {
+		return m.actionDeleteNote()
+	}
 	return m.actionDeleteSelected()
 }
 
@@ -1112,9 +1167,11 @@ func (m *Model) actionDeleteSelected() (tea.Model, tea.Cmd) {
 	return m, m.setToast("success", fmt.Sprintf("Deleted: %s · u to undo", truncateLine(t.Title, 40)))
 }
 
-// undoEntry is one change u / :undo can revert: a task delete or a status change.
+// undoEntry is one change u / :undo can revert: a task or note delete, or a
+// status change.
 type undoEntry struct {
 	deletedTaskID int64
+	deletedNoteID int64
 	status        *store.StatusUndo
 }
 
@@ -1148,6 +1205,19 @@ func (m *Model) actionUndo() (tea.Model, tea.Cmd) {
 		e := m.undoStack[len(m.undoStack)-1]
 		m.undoStack = m.undoStack[:len(m.undoStack)-1]
 
+		if e.deletedNoteID != 0 {
+			n, err := m.store.RestoreNote(e.deletedNoteID)
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return m, m.setToast("error", err.Error())
+			}
+			m.reloadAll()
+			m.reloadNotes(n.ID)
+			return m, m.setToast("success", "Restored note: "+truncateLine(n.Headline(), 40))
+		}
+
 		var t *model.Task
 		var err error
 		if e.status != nil {
@@ -1178,18 +1248,21 @@ func (m *Model) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.searchInput.Blur()
 		m.searchQuery = ""
 		m.reloadTasks(0)
+		m.reloadNotes(0)
 		return m, nil
 	case "enter":
 		m.mode = ModeNormal
 		m.searchInput.Blur()
 		m.searchQuery = strings.TrimSpace(m.searchInput.Value())
 		m.reloadTasks(0)
+		m.reloadNotes(0)
 		return m, nil
 	}
 	var cmd tea.Cmd
 	m.searchInput, cmd = m.searchInput.Update(msg)
 	m.searchQuery = strings.TrimSpace(m.searchInput.Value())
 	m.reloadTasks(0)
+	m.reloadNotes(0)
 	return m, cmd
 }
 
@@ -1234,9 +1307,25 @@ func (m *Model) executeCommand(raw string) (tea.Model, tea.Cmd) {
 		m.reloadHistory()
 		return m, nil
 	case "tasks":
-		m.view = ViewTasks
-		m.reloadTasks(0)
+		m.setView(ViewTasks)
 		return m, nil
+	case "notes":
+		m.setView(ViewNotes)
+		return m, nil
+	case "note", "n":
+		if arg == "" {
+			m.openNoteForm(nil)
+			return m, textarea.Blink
+		}
+		created, err := m.store.CreateNote(m.currentWorkspaceID(), arg)
+		if err != nil {
+			return m, m.setToast("error", err.Error())
+		}
+		m.view = ViewNotes
+		m.focus = FocusTasks
+		m.reloadAll()
+		m.reloadNotes(created.ID)
+		return m, m.setToast("success", "+ Noted: "+truncateLine(created.Headline(), 42))
 	case "today":
 		m.view = ViewHistory
 		m.historyDate = m.today()
@@ -1283,17 +1372,16 @@ func (m *Model) executeCommand(raw string) (tea.Model, tea.Cmd) {
 			return m, textinput.Blink
 		}
 		// Switch if exists, otherwise create!
-		if strings.EqualFold(arg, "all") {
-			m.wsIndex = 0
+		if m.view == ViewHistory {
 			m.view = ViewTasks
-			m.reloadTasks(0)
+		}
+		if strings.EqualFold(arg, "all") {
+			m.selectWorkspace(0)
 			return m, m.setToast("info", "Workspace: All")
 		}
 		for i, ws := range m.workspaces {
 			if strings.EqualFold(ws.Name, arg) {
-				m.wsIndex = i + 1
-				m.view = ViewTasks
-				m.reloadTasks(0)
+				m.selectWorkspace(i + 1)
 				return m, m.setToast("info", "Workspace: "+ws.Name)
 			}
 		}
@@ -1304,12 +1392,10 @@ func (m *Model) executeCommand(raw string) (tea.Model, tea.Cmd) {
 		m.reloadAll()
 		for i, w := range m.workspaces {
 			if w.ID == ws.ID {
-				m.wsIndex = i + 1
+				m.selectWorkspace(i + 1)
 				break
 			}
 		}
-		m.view = ViewTasks
-		m.reloadTasks(0)
 		return m, m.setToast("success", "+ Created workspace: "+ws.Name)
 	case "all", "done":
 		m.showCompleted = true
@@ -1592,11 +1678,10 @@ func (m *Model) updateWorkspaceForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.reloadAll()
 		for i, w := range m.workspaces {
 			if w.ID == ws.ID {
-				m.wsIndex = i + 1
+				m.selectWorkspace(i + 1)
 				break
 			}
 		}
-		m.reloadTasks(0)
 		if m.editingWsID == 0 {
 			return m, m.setToast("success", "+ Created workspace: "+ws.Name)
 		}
@@ -1689,8 +1774,14 @@ func (m *Model) updateMovePicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "enter", " ":
 		m.mode = ModeNormal
+		if m.pickerIdx < 0 || m.pickerIdx >= len(m.workspaces) {
+			return m, nil
+		}
+		if m.view == ViewNotes {
+			return m.moveSelectedNote(m.workspaces[m.pickerIdx])
+		}
 		t := m.selectedTask()
-		if t == nil || m.pickerIdx < 0 || m.pickerIdx >= len(m.workspaces) {
+		if t == nil {
 			return m, nil
 		}
 		dest := m.workspaces[m.pickerIdx]
@@ -1824,9 +1915,9 @@ func (m *Model) updateConfirmDelete(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if err := m.store.DeleteWorkspace(m.deleteID); err != nil {
 			return m, m.setToast("error", err.Error())
 		}
-		m.wsIndex = 0
+		m.selectWorkspace(0)
 		m.reloadAll()
-		return m, m.setToast("success", fmt.Sprintf("Deleted workspace %q (tasks moved to Inbox)", m.deleteLabel))
+		return m, m.setToast("success", fmt.Sprintf("Deleted workspace %q (tasks & notes moved to Inbox)", m.deleteLabel))
 	}
 	return m, nil
 }
@@ -1847,13 +1938,16 @@ func (m *Model) View() string {
 	}
 
 	var base string
-	if m.view == ViewHistory {
+	switch m.view {
+	case ViewHistory:
 		base = m.renderHistoryView()
-	} else {
+	case ViewNotes:
+		base = m.renderNotesView()
+	default:
 		base = m.renderTasksView()
 	}
 
-	if m.mode == ModeTaskForm || m.mode == ModeWorkspaceForm ||
+	if m.mode == ModeTaskForm || m.mode == ModeNoteForm || m.mode == ModeWorkspaceForm ||
 		m.mode == ModeStatusPicker || m.mode == ModeMovePicker ||
 		m.mode == ModeThemePicker || m.mode == ModeConfirmDelete || m.mode == ModeHelp {
 		return m.renderModalOverlay()

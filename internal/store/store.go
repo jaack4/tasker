@@ -176,6 +176,15 @@ CREATE TABLE IF NOT EXISTS active_timer (
 	long_break_sec INTEGER NOT NULL,
 	long_every INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS notes (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE RESTRICT,
+	body TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	deleted_at TEXT
+);
 `
 	if _, err := s.db.Exec(schemaTables); err != nil {
 		return fmt.Errorf("init schema: %w", err)
@@ -194,6 +203,7 @@ CREATE INDEX IF NOT EXISTS idx_events_task_id ON task_events(task_id);
 CREATE INDEX IF NOT EXISTS idx_events_date_type ON task_events(local_date, event_type);
 CREATE INDEX IF NOT EXISTS idx_time_entries_task ON time_entries(task_id);
 CREATE INDEX IF NOT EXISTS idx_time_entries_date ON time_entries(local_date);
+CREATE INDEX IF NOT EXISTS idx_notes_workspace ON notes(workspace_id);
 `
 	if _, err := s.db.Exec(schemaIndexes); err != nil {
 		return fmt.Errorf("init indexes: %w", err)
@@ -201,6 +211,9 @@ CREATE INDEX IF NOT EXISTS idx_time_entries_date ON time_entries(local_date);
 
 	if err := s.purgeDeletedTasks(s.now().Add(-DeletedTaskRetention)); err != nil {
 		return fmt.Errorf("purge deleted tasks: %w", err)
+	}
+	if err := s.purgeDeletedNotes(s.now().Add(-DeletedTaskRetention)); err != nil {
+		return fmt.Errorf("purge deleted notes: %w", err)
 	}
 
 	// Ensure default Inbox workspace exists.
@@ -405,7 +418,8 @@ func (s *Store) ListWorkspaces() ([]model.Workspace, error) {
 			w.sort_order,
 			w.created_at,
 			COALESCE(SUM(CASE WHEN t.status IN ('todo', 'in_progress', 'blocked') THEN 1 ELSE 0 END), 0) AS active_count,
-			COALESCE(SUM(CASE WHEN t.status = 'done' THEN 1 ELSE 0 END), 0) AS done_count
+			COALESCE(SUM(CASE WHEN t.status = 'done' THEN 1 ELSE 0 END), 0) AS done_count,
+			(SELECT COUNT(*) FROM notes n WHERE n.workspace_id = w.id AND n.deleted_at IS NULL) AS note_count
 		FROM workspaces w
 		LEFT JOIN tasks t ON t.workspace_id = w.id AND t.deleted_at IS NULL
 		GROUP BY w.id
@@ -420,7 +434,7 @@ func (s *Store) ListWorkspaces() ([]model.Workspace, error) {
 	for rows.Next() {
 		var w model.Workspace
 		var createdRaw string
-		if err := rows.Scan(&w.ID, &w.Name, &w.Color, &w.SortOrder, &createdRaw, &w.ActiveCount, &w.DoneCount); err != nil {
+		if err := rows.Scan(&w.ID, &w.Name, &w.Color, &w.SortOrder, &createdRaw, &w.ActiveCount, &w.DoneCount, &w.NoteCount); err != nil {
 			return nil, fmt.Errorf("scan workspace: %w", err)
 		}
 		w.CreatedAt = parseTS(createdRaw)
@@ -537,7 +551,7 @@ func (s *Store) RenameWorkspace(id int64, newName, newColor string) (*model.Work
 	return s.GetWorkspaceByID(id)
 }
 
-// DeleteWorkspace deletes a workspace and moves any tasks inside it to Inbox.
+// DeleteWorkspace deletes a workspace and moves any tasks and notes inside it to Inbox.
 func (s *Store) DeleteWorkspace(id int64) error {
 	ws, err := s.GetWorkspaceByID(id)
 	if err != nil {
@@ -560,6 +574,11 @@ func (s *Store) DeleteWorkspace(id int64) error {
 	now := s.now()
 	nowStr := formatTS(now)
 	dateStr := localDateOf(now)
+
+	// Notes (deleted ones too, so they stay restorable) move to Inbox as well.
+	if _, err := tx.Exec(`UPDATE notes SET workspace_id = ? WHERE workspace_id = ?`, inboxID, id); err != nil {
+		return err
+	}
 
 	rows, err := tx.Query(`SELECT id FROM tasks WHERE workspace_id = ?`, id)
 	if err != nil {

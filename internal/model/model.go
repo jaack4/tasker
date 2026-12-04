@@ -169,6 +169,7 @@ type Workspace struct {
 	SortOrder   int       `json:"sort_order"`
 	ActiveCount int       `json:"active_count"`
 	DoneCount   int       `json:"done_count"`
+	NoteCount   int       `json:"note_count"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 

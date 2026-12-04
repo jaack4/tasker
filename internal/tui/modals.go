@@ -15,6 +15,8 @@ func (m *Model) renderModalOverlay() string {
 	switch m.mode {
 	case ModeTaskForm:
 		box = m.renderTaskFormModal()
+	case ModeNoteForm:
+		box = m.renderNoteFormModal()
 	case ModeWorkspaceForm:
 		box = m.renderWorkspaceFormModal()
 	case ModeStatusPicker:
@@ -287,7 +289,7 @@ func (m *Model) renderConfirmDeleteModal() string {
 	boxW := min(54, max(38, m.width-8))
 
 	title := "Delete Workspace?"
-	extra := "Existing tasks in this workspace will be moved to Inbox."
+	extra := "Its tasks and notes will be moved to Inbox."
 
 	lines := []string{
 		lipgloss.NewStyle().Bold(true).Foreground(colorDanger).MarginBottom(1).Render(title),
@@ -333,10 +335,13 @@ func (m *Model) renderHelpModal() string {
 			{"m / c", "Move ws / show done"},
 		}),
 		section("Timer", [][2]string{
-			{"t", "Stopwatch / pause-resume"},
-			{"p", "Pomodoro / pause-resume"},
-			{"X", "Discard timer"},
-			{"gt", "Jump to timed task"},
+			{"t / p", "Stopwatch / pomodoro"},
+			{"X / gt", "Discard / go to timed"},
+		}),
+		section("Notes", [][2]string{
+			{"N", "Toggle Notes view"},
+			{"a / e", "Add / edit note"},
+			{"dd / m", "Delete / move note"},
 		}),
 	}, "\n"))
 
@@ -368,7 +373,7 @@ func (m *Model) renderHelpModal() string {
 	content := strings.Join([]string{
 		lipgloss.NewStyle().Bold(true).Foreground(colorText).Render("✦ tasker — Vim Keybindings"),
 		body,
-		subtleStyle.Render("Commands: :add <title> · :ws <name> · :pomo 50/10 · :timer stop · :pro · :q"),
+		subtleStyle.Render("Commands: :add <title> · :note <text> · :ws <name> · :pomo 50/10 · :q"),
 	}, "\n")
 
 	return modalBoxStyle.Padding(0, 2).Width(boxW).Render(content)

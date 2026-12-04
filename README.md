@@ -34,6 +34,7 @@
 - **Day-by-day history (`H`)** — Browse past days with a horizontal calendar ribbon, jump straight between active days (`p`/`n`), filter by workspace (`w`), and toggle between completed wins and full daily activity (`f`).
 - **Color-coded workspaces** — Group tasks into flat workspaces (`Inbox` + custom folders with selectable accent colors). Deleting a workspace safely moves its tasks to `Inbox` so history is never lost.
 - **Statuses, priorities & durations** — `Todo`, `In Progress`, `Blocked`, `Done`, and `Cancelled`; `P1`–`P4` priorities; multi-line notes; and inline elapsed/completion durations.
+- **Sticky notes (`N`)** — A separate Notes view for things worth keeping that never need doing: ideas, links, snippets. Notes live in your workspaces, have no status or priority, and stay until you delete them (`dd`, with `u` to undo).
 - **Background timers & pomodoro** — Start a stopwatch (`t`) or pomodoro (`p`) on a task and get back to work. The timer lives in the database, so it keeps running after you quit the TUI, shows live in the header, logs focused time per task and per day, and sends a desktop notification when a session or break ends.
 - **Quick CLI subcommands** — Add, list, inspect, start, complete, and query daily history straight from your shell, with `--json` output for scripting.
 - **Zero-dependency SQLite storage** — Pure-Go SQLite (`modernc.org/sqlite`) with WAL mode and an append-only `task_events` audit log. No C compiler or external server required.
@@ -99,6 +100,15 @@ tasker timer stop --done         # Log the time and mark the task Done
 tasker timer stop --discard      # Stop without logging this session's time
 tasker timer config --focus 50 --break 10   # Change default pomodoro lengths
 
+# Sticky notes: things to keep, not things to do
+tasker note add "Gift ideas: a book, warm socks"
+tasker note add -w Work < standup.md   # Multi-line note from stdin
+tasker note                      # List notes (also: tasker note ls -w Work --json)
+tasker note show 1
+tasker note edit 1 "Gift ideas: a book, socks, tea"
+tasker note mv 1 Personal
+tasker note rm 1                 # Restorable for 7 days with: tasker note restore 1
+
 # Manage workspaces
 tasker ws list
 tasker ws add SideProject
@@ -118,9 +128,10 @@ tasker ws rm Labs                # Safely moves tasks back to Inbox
 | `h` / `l` or `Tab` | Switch focus between Workspaces sidebar and Tasks list |
 | `[` / `]` | Previous / next workspace (wraps around, includes `All`) |
 | `H` | Toggle **Tasks** ↔ **History (Day-by-Day)** view |
+| `N` | Toggle **Tasks** ↔ **Notes** view |
 | `i` | Toggle right-hand Details & Timeline pane |
 | `/` | Live search across titles, notes, and workspaces (`Esc` to clear) |
-| `:` | Open command bar (`:add`, `:ws`, `:pomo [50/10]`, `:timer stop\|pause\|resume\|skip\|discard`, `:notify on\|off`, `:ws-pos left\|right`, `:date YYYY-MM-DD\|3d`, `:theme`, `:today`, `:history`, `:undo`, `:q`) |
+| `:` | Open command bar (`:add`, `:note`, `:notes`, `:ws`, `:pomo [50/10]`, `:timer stop\|pause\|resume\|skip\|discard`, `:notify on\|off`, `:ws-pos left\|right`, `:date YYYY-MM-DD\|3d`, `:theme`, `:today`, `:history`, `:undo`, `:q`) |
 | `T` | Open interactive theme picker with live preview |
 | `B` | Hide / show the Workspaces sidebar (remembered; `h` / `Tab` still peeks it open). Also `:sidebar [show\|hide]` |
 | `P` | Toggle **pro mode**: hides every on-screen key hint for a minimal UI (remembered; `?` still shows the cheat sheet). Also `:pro [on\|off]` |
@@ -149,6 +160,18 @@ tasker ws rm Labs                # Safely moves tasks back to Inbox
 | `c` | Show / hide completed & cancelled tasks |
 | `W` | Create a new workspace from anywhere |
 | `r` | Rename / recolor workspace (in sidebar) |
+
+### Notes View (`N`)
+
+Notes share the Workspaces sidebar (`h` / `l`, `[` / `]`) and search (`/`) with the task list. The sidebar counts notes instead of tasks while you're here.
+
+| Keys | Action |
+| :--- | :--- |
+| `a` / `o` | Add a note. Type as many lines as you like; the first line is its title. `Ctrl+S` saves, `Tab` picks the workspace |
+| `e` / `Enter` | Edit the selected note |
+| `dd` | Delete the selected note (`u` undoes it) |
+| `m` | Move the note to another workspace |
+| `:note <text>` | Quick-add a one-line note to the current workspace |
 
 ### History View (`H`)
 

@@ -169,3 +169,53 @@ func TestCLITimer(t *testing.T) {
 		t.Fatalf("unexpected config output: %q", out)
 	}
 }
+
+func TestCLINotes(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "tasker.db")
+	runCLI(t, dbPath, "ws", "add", "Work")
+
+	out := runCLI(t, dbPath, "note", "add", "Remember", "the", "milk")
+	if !strings.Contains(out, "Noted #1") || !strings.Contains(out, "Inbox") {
+		t.Fatalf("unexpected add output: %q", out)
+	}
+
+	// Multi-line note piped on stdin.
+	cmd := NewRootCmd()
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+	cmd.SetIn(strings.NewReader("Deploy notes\nrun migrations first\n"))
+	cmd.SetArgs([]string{"--db", dbPath, "note", "add", "-w", "Work"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("note add from stdin: %v (%s)", err, buf.String())
+	}
+
+	var notes []model.Note
+	if err := json.Unmarshal([]byte(runCLI(t, dbPath, "note", "ls", "--json")), &notes); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(notes) != 2 || notes[0].Body != "Deploy notes\nrun migrations first" || notes[0].WorkspaceName != "Work" {
+		t.Fatalf("unexpected notes: %+v", notes)
+	}
+	if out := runCLI(t, dbPath, "notes", "-w", "Work"); !strings.Contains(out, "Deploy notes") || strings.Contains(out, "milk") {
+		t.Fatalf("workspace filter wrong: %q", out)
+	}
+	if out := runCLI(t, dbPath, "note", "show", "2"); !strings.Contains(out, "run migrations first") {
+		t.Fatalf("show missing body: %q", out)
+	}
+
+	runCLI(t, dbPath, "note", "edit", "1", "Remember the oat milk")
+	runCLI(t, dbPath, "note", "mv", "1", "Work")
+	if out := runCLI(t, dbPath, "note", "show", "1"); !strings.Contains(out, "oat milk") || !strings.Contains(out, "[Work]") {
+		t.Fatalf("edit/mv not applied: %q", out)
+	}
+
+	runCLI(t, dbPath, "note", "rm", "1")
+	if out := runCLI(t, dbPath, "note", "ls"); strings.Contains(out, "oat milk") {
+		t.Fatalf("expected deleted note hidden: %q", out)
+	}
+	runCLI(t, dbPath, "note", "restore", "1")
+	if out := runCLI(t, dbPath, "note", "ls"); !strings.Contains(out, "oat milk") {
+		t.Fatalf("expected restored note listed: %q", out)
+	}
+}

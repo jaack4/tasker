@@ -13,18 +13,22 @@ func (m *Model) renderHeader() string {
 	brand := appTitleStyle.Render("✦ tasker")
 
 	tasksTab := tabInactiveStyle.Render("Tasks")
-	histLabel := "History [H]"
+	notesLabel, histLabel := "Notes [N]", "History [H]"
 	if m.proMode {
-		histLabel = "History"
+		notesLabel, histLabel = "Notes", "History"
 	}
+	notesTab := tabInactiveStyle.Render(notesLabel)
 	histTab := tabInactiveStyle.Render(histLabel)
-	if m.view == ViewTasks {
+	switch m.view {
+	case ViewTasks:
 		tasksTab = tabActiveStyle.Render("Tasks")
-	} else {
+	case ViewNotes:
+		notesTab = tabActiveStyle.Render("Notes")
+	default:
 		histTab = tabActiveStyle.Render("History")
 	}
 
-	left := lipgloss.JoinHorizontal(lipgloss.Center, brand, " ", tasksTab, histTab)
+	left := lipgloss.JoinHorizontal(lipgloss.Center, brand, " ", tasksTab, notesTab, histTab)
 
 	// Right-aligned live stats.
 	var statParts []string
@@ -102,13 +106,30 @@ func (m *Model) renderFooter() string {
 			{"?", "help"},
 		})
 	} else if m.focus == FocusSidebar {
+		listName := "tasks"
+		if m.view == ViewNotes {
+			listName = "notes"
+		}
 		left = renderHintPairs([][2]string{
 			{"j/k", "select"},
-			{"l/↵", "tasks"},
+			{"l/↵", listName},
 			{"a", "new ws"},
 			{"r", "rename"},
 			{"dd", "delete"},
 			{"B", "hide"},
+			{"H", "history"},
+			{"?", "help"},
+		})
+	} else if m.view == ViewNotes {
+		left = renderHintPairs([][2]string{
+			{"a", "add note"},
+			{"e", "edit"},
+			{"dd", "delete"},
+			{"u", "undo"},
+			{"m", "move"},
+			{"[/]", "workspace"},
+			{"/", "search"},
+			{"N", "tasks"},
 			{"H", "history"},
 			{"?", "help"},
 		})
@@ -126,6 +147,7 @@ func (m *Model) renderFooter() string {
 			{"S", "status"},
 			{"m", "move"},
 			{"c", "completed"},
+			{"N", "notes"},
 			{"H", "history"},
 			{"/", "search"},
 			{":", "cmd"},
@@ -200,16 +222,24 @@ func (m *Model) renderSidebarPane(outerW, outerH int) string {
 	lines = append(lines, title)
 	lines = append(lines, subtleStyle.Render(strings.Repeat("─", contentW)))
 
-	// Virtual "All" workspace at index 0.
-	totalActive := 0
-	for _, w := range m.workspaces {
-		totalActive += w.ActiveCount
+	// Rows count active tasks, or notes while the Notes view is showing.
+	count := func(w model.Workspace) int {
+		if m.view == ViewNotes {
+			return w.NoteCount
+		}
+		return w.ActiveCount
 	}
-	lines = append(lines, m.renderSidebarRow(0, "◈", "All", totalActive, contentW))
+
+	// Virtual "All" workspace at index 0.
+	total := 0
+	for _, w := range m.workspaces {
+		total += count(w)
+	}
+	lines = append(lines, m.renderSidebarRow(0, "◈", "All", total, contentW))
 
 	for i, w := range m.workspaces {
 		dot := renderWorkspaceDot(w.Color)
-		lines = append(lines, m.renderSidebarRow(i+1, dot, w.Name, w.ActiveCount, contentW))
+		lines = append(lines, m.renderSidebarRow(i+1, dot, w.Name, count(w), contentW))
 	}
 
 	// Pad remaining space and show quick add hint at bottom.
@@ -308,7 +338,7 @@ func (m *Model) renderTaskListPane(outerW, outerH int) string {
 		} else {
 			lines = append(lines, mutedStyle.Render("  All clear here!"))
 			if !m.proMode {
-				lines = append(lines, subtleStyle.Render("  Press a to add a task, or H to look back at History"))
+				lines = append(lines, subtleStyle.Render("  Press a to add a task, N for notes, or H for History"))
 			}
 		}
 	} else {

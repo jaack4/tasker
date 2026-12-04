@@ -829,3 +829,125 @@ func TestTUITimerChordsAndWorkspaceCycling(t *testing.T) {
 		t.Fatalf("expected L to be unbound")
 	}
 }
+
+func TestNotesView(t *testing.T) {
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+
+	now := time.Date(2026, 12, 3, 9, 0, 0, 0, time.Local)
+	clock := func() time.Time { return now }
+	s.SetClock(clock)
+	work, _ := s.CreateWorkspace("Work", "")
+	task, _ := s.CreateTask(0, "A task", "", model.PriorityMedium, model.StatusTodo)
+
+	m := NewModel(s)
+	m.nowFn = clock
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 34})
+
+	// N opens the Notes view; it starts empty.
+	m.Update(keyMsg("N"))
+	if m.view != ViewNotes || len(m.notes) != 0 {
+		t.Fatalf("expected empty Notes view, got view=%v notes=%+v", m.view, m.notes)
+	}
+	if out := m.View(); !strings.Contains(out, "No notes yet") {
+		t.Fatalf("expected empty-state hint, got:\n%s", out)
+	}
+
+	// a opens the note form; Enter adds a line, Ctrl+S saves.
+	m.Update(keyMsg("a"))
+	if m.mode != ModeNoteForm {
+		t.Fatalf("expected ModeNoteForm, got %v", m.mode)
+	}
+	typeString(m, "Gift ideas")
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	typeString(m, "a book")
+	if m.mode != ModeNoteForm {
+		t.Fatalf("Enter must not save a note, got mode %v", m.mode)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	if m.mode != ModeNormal || len(m.notes) != 1 || m.notes[0].Body != "Gift ideas\na book" {
+		t.Fatalf("expected note saved, got mode=%v notes=%+v", m.mode, m.notes)
+	}
+	if out := m.View(); !strings.Contains(out, "Gift ideas") || !strings.Contains(out, "a book") {
+		t.Fatalf("expected note in list and detail pane, got:\n%s", out)
+	}
+
+	// Task keys do nothing to tasks from the Notes view.
+	m.Update(keyMsg("x"))
+	if got, _ := s.GetTask(task.ID); got.Status != model.StatusTodo {
+		t.Fatalf("x in Notes view changed a task: %s", got.Status)
+	}
+
+	// :note quick-adds into the current workspace.
+	now = now.Add(time.Minute)
+	m.Update(keyMsg(":"))
+	typeString(m, "note Deploy URL")
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if len(m.notes) != 2 || m.selectedNote().Headline() != "Deploy URL" {
+		t.Fatalf("expected :note to add and select a note, got %+v", m.notes)
+	}
+
+	// e edits the selected note.
+	m.Update(keyMsg("e"))
+	typeString(m, "!")
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	if m.selectedNote().Body != "Deploy URL!" {
+		t.Fatalf("expected edited note, got %q", m.selectedNote().Body)
+	}
+
+	// m moves it to Work; the sidebar then filters notes by workspace.
+	m.Update(keyMsg("m"))
+	if m.mode != ModeMovePicker {
+		t.Fatalf("expected move picker, got %v", m.mode)
+	}
+	m.Update(keyMsg("j"))
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if n, _ := s.GetNote(m.notes[0].ID); n.WorkspaceID != work.ID {
+		t.Fatalf("expected note moved to Work, got %+v", n)
+	}
+	m.Update(keyMsg("]"))
+	m.Update(keyMsg("]"))
+	if m.currentWorkspaceName() != "Work" || len(m.notes) != 1 || m.notes[0].Headline() != "Deploy URL!" {
+		t.Fatalf("expected only the Work note, got %q %+v", m.currentWorkspaceName(), m.notes)
+	}
+
+	// dd deletes right away; u brings it back.
+	m.Update(keyMsg("d"))
+	m.Update(keyMsg("d"))
+	if len(m.notes) != 0 {
+		t.Fatalf("expected note deleted, got %+v", m.notes)
+	}
+	m.Update(keyMsg("u"))
+	if len(m.notes) != 1 {
+		t.Fatalf("expected u to restore the note, got %+v", m.notes)
+	}
+
+	// The tasks are untouched, and N returns to them.
+	m.Update(keyMsg("N"))
+	if m.view != ViewTasks {
+		t.Fatalf("expected N to return to Tasks, got %v", m.view)
+	}
+	if got, _ := s.ListTasks(model.TaskFilter{}); len(got) != 1 {
+		t.Fatalf("expected the task untouched, got %+v", got)
+	}
+
+	// Notes view and note form fit small and large terminals.
+	m.Update(keyMsg("N"))
+	for _, sz := range [][2]int{{80, 24}, {120, 34}, {90, 18}} {
+		m.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
+		for _, mode := range []InputMode{ModeNormal, ModeNoteForm} {
+			m.mode = mode
+			out := m.View()
+			if h := lipgloss.Height(out); h > sz[1] {
+				t.Errorf("notes mode %v at %dx%d overflowed height: %d", mode, sz[0], sz[1], h)
+			}
+			if w := lipgloss.Width(out); w > sz[0] {
+				t.Errorf("notes mode %v at %dx%d overflowed width: %d", mode, sz[0], sz[1], w)
+			}
+		}
+	}
+	m.mode = ModeNormal
+}
